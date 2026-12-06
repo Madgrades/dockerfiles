@@ -28,7 +28,7 @@ services:
     <<: *x-api
     command: .dockerfiles/run-migrations.sh
   fetch-seed-data:
-    image: ghcr.io/madgrades/madgrades-data@sha256:006b79177ee865db8d077e43a6217686b4e0b09275767fec48d97322fc0e72c6
+    image: ghcr.io/madgrades/uw-madison-pdf-archive@sha256:8083fea473328739ada589d20aa619757876e6b256bd06837e0f0a25f1fc96b1
     volumes:
       - seed-data:/mnt
   seed:
