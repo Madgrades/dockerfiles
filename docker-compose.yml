@@ -71,6 +71,9 @@ services:
     environment:
       - discovery.type=single-node
       - xpack.security.enabled=false
+      # Without a fixed heap, Elasticsearch takes half the machine's memory and gets killed for
+      # running out of it during the reindex. The indexes are small.
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
     volumes:
       - elasticsearch-data:/usr/share/elasticsearch/data
     healthcheck:
