@@ -3,6 +3,11 @@ on:
   push:
     branches: main
   workflow_dispatch:
+    inputs:
+      force_seed:
+        description: Reseed even if the seed data didn't change
+        type: boolean
+        default: false
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -16,5 +21,5 @@ jobs:
           script: |
             cd ${{ secrets.PROD_PATH }}
             git pull
-            ./deploy.sh
+            FORCE_SEED=${{ inputs.force_seed && '1' || '' }} ./deploy.sh
           command_timeout: 60m
