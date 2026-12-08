@@ -42,3 +42,25 @@ doesn't restart anything.
 - Deploy now: `sudo systemctl start madgrades-deploy.service`.
 - Redeploy the same commit: `sudo -u madgrades FORCE_DEPLOY=1 ./deploy.sh`,
   or reseed with `FORCE_SEED=1`.
+
+## Firewall
+
+The site is served through Cloudflare, so only Cloudflare's ranges may open
+connections to ports 80 and 443; SSH is unaffected. `firewall.sh` builds the
+rules in Docker's `DOCKER-USER` chain (published ports are forwarded, not
+delivered to the host) and in `INPUT` for IPv6, which Docker serves through a
+proxy on the host. `madgrades-firewall.service` applies them at boot and again
+whenever Docker restarts. To install, with Cloudflare's current ranges:
+
+```sh
+sudo install -d /etc/madgrades/cloudflare
+curl -fsS https://www.cloudflare.com/ips-v4 | sudo tee /etc/madgrades/cloudflare/ips-v4
+curl -fsS https://www.cloudflare.com/ips-v6 | sudo tee /etc/madgrades/cloudflare/ips-v6
+sudo install -m 755 /home/madgrades/dockerfiles/deploy/firewall.sh /usr/local/sbin/madgrades-firewall
+sudo cp /home/madgrades/dockerfiles/deploy/madgrades-firewall.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now madgrades-firewall.service
+```
+
+Cloudflare rarely changes its ranges; when it does, rerun the two `curl`
+lines and `sudo systemctl restart madgrades-firewall.service`.

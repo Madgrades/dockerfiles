@@ -1,0 +1,13 @@
+[Unit]
+Description=Let only Cloudflare reach the Madgrades web ports
+After=docker.service
+# Runs again when Docker restarts, in case Docker rebuilt its chains.
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/madgrades-firewall
+
+[Install]
+WantedBy=multi-user.target docker.service
