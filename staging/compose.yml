@@ -17,6 +17,10 @@ services:
     volumes:
       - api-v2-data:/data
       - ./api-v2.textproto:/etc/madgrades/config.textproto:ro
+    # Deploys replace it with a rolling update (../deploy/rollout.sh), which
+    # waits for the image's healthcheck. On SIGTERM it finishes the requests
+    # in flight, given this long.
+    stop_grace_period: 30s
     # The host runs other apps; these keep Madgrades from starving them.
     cpus: 1.5
     mem_limit: 768m
@@ -42,6 +46,8 @@ services:
       GA4_ID: G-B98Z7LLBL2
     depends_on:
       - api-v2
+    # Rolled like api-v2; the image's healthcheck asks /healthz.
+    stop_grace_period: 30s
     cpus: 1
     mem_limit: 512m
     labels:
