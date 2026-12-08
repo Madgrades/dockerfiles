@@ -41,9 +41,11 @@ services:
       # Caddy sets X-Forwarded-For to the visitor's address.
       TRUSTED_PROXY: "true"
       UPTIME_ROBOT_API_KEY: ${UPTIME_ROBOT_API_KEY:-}
-      # Public IDs, the same ones v1 loads: AdSense Auto ads and Google Analytics.
+      # Public IDs. AdSense's client and its existing "Search Sidebar"
+      # display unit, for the one slot on the search page. No GA4_ID, so staging
+      # visits stay out of production's Google Analytics property.
       ADSENSE_CLIENT: ca-pub-4989384835950777
-      GA4_ID: G-B98Z7LLBL2
+      ADSENSE_SEARCH_SLOT: "9736279986"
     depends_on:
       - api-v2
     # Rolled like api-v2; the image's healthcheck asks /healthz.
