@@ -44,6 +44,10 @@ services:
       # Public IDs. AdSense's client and its existing "Search Sidebar"
       # display unit, for the one slot on the search page. No GA4_ID, so staging
       # visits stay out of production's Google Analytics property.
+      # Cloudflare Zaraz instead of gtag.js (madgrades.com#258): pages load
+      # /cdn-cgi/zaraz/i.js and Zaraz sends to the "Madgrades staging (test)"
+      # GA4 property, set in the Zaraz dashboard for this host only.
+      ANALYTICS: zaraz
       ADSENSE_CLIENT: ca-pub-4989384835950777
       ADSENSE_SEARCH_SLOT: "9736279986"
     depends_on:
