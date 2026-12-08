@@ -15,7 +15,8 @@ x-api:
     DATABASE_NAME: ${MYSQL_DATABASE}
     DATABASE_HOST: database
     DATABASE_PORT: 3306
-    PORT: ${PORT}
+    # Rails listens only inside the stack; api-v2 takes the public port.
+    PORT: 3000
     RAILS_LOG_TO_STDOUT: ${RAILS_LOG_TO_STDOUT}
     RAILS_ENV: ${RAILS_ENV}
   depends_on:
@@ -44,13 +45,28 @@ services:
   api:
     <<: *x-api
     command: .dockerfiles/run-api.sh
-    ports:
-      - '${PORT}:${PORT}'
     healthcheck:
-      test: curl -s -f http://api:${PORT} >/dev/null || exit 1
+      test: curl -s -f http://api:3000 >/dev/null || exit 1
       interval: 10s
       timeout: 10s
       retries: 6
+  # v2 takes the public port: it serves the v2 API, sign-in and the docs, and
+  # forwards /v1 to the Rails api, which is reachable only inside the stack.
+  api-v2:
+    image: ghcr.io/madgrades/api-v2:latest@sha256:2262a1e081f427368802687ea5441416fb7a85289da7d77cb682c58ac133fbfa
+    environment:
+      MADGRADES_CONFIG: /etc/madgrades/config.textproto
+      MADGRADES_GITHUB_CLIENT_SECRET: ${GITHUB_SECRET}
+      MADGRADES_COOKIE_KEY: ${MADGRADES_COOKIE_KEY}
+      MADGRADES_GITHUB_TOKEN: ${MADGRADES_GITHUB_TOKEN:-}
+    volumes:
+      - api-v2-data:/data
+      - ./api-v2/config.textproto:/etc/madgrades/config.textproto:ro
+    ports:
+      - '${PORT}:8080'
+    depends_on:
+      api:
+        condition: service_healthy
   database:
     image: mariadb:10.0
     command: --max_allowed_packet=1G
@@ -107,3 +123,6 @@ volumes:
     name: ${ELASTICSEARCH_DATA_VOLUME_NAME}
   seed-data:
     name: ${SEED_DATA_VOLUME_NAME}
+  # api.sqlite (accounts), its backups, and the course data releases.
+  api-v2-data:
+    name: ${API_V2_DATA_VOLUME_NAME}

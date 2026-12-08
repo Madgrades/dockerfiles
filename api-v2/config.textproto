@@ -1,0 +1,35 @@
+# proto-file: https://github.com/Madgrades/api.madgrades.com/blob/main/v2/proto/madgrades/config/v1/config.proto
+# proto-message: madgrades.config.v1.Config
+#
+# Production configuration for api-v2, mounted read-only into its container.
+# Secrets never go here: api-v2 reads MADGRADES_GITHUB_CLIENT_SECRET,
+# MADGRADES_COOKIE_KEY and MADGRADES_GITHUB_TOKEN from the environment, which
+# docker-compose.yml fills from .env.
+
+listen_address: "0.0.0.0:8080"
+base_uri: "https://api.madgrades.com"
+api_db_path: "/data/api.sqlite"
+
+backups {
+  dir: "/data/backups"
+  kept: 7
+}
+
+# The same GitHub OAuth app as v1, whose callback path v2 shares. A client ID
+# is public: GitHub's sign-in URL carries it.
+github_app {
+  client_id: "b989e6efaa5d026d1beb"
+}
+
+# Cloudflare appends the client's address to X-Forwarded-For. This is only
+# safe while the firewall lets nothing but Cloudflare reach the server, since
+# otherwise a client could choose the address its rate limit is counted for.
+trusted_proxy: true
+
+# The Rails api inside the stack, on the port docker-compose.yml gives it.
+v1_uri: "http://api:3000"
+
+course_data {
+  dir: "/data"
+  update_interval { seconds: 3600 }
+}
