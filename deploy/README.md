@@ -31,8 +31,12 @@ key, no secrets, no workflow that reaches it.
   hourly and swaps new data in itself.
 - Rolling back is reverting the PR on `main`.
 - Staging, staging.madgrades.com, runs on its own host from `staging/`, at
-  the api-v2 and site-v2 digests `docker-compose.yml` pins, and deploys
-  itself the same way ([staging/README.md](../staging/README.md)). The
+  the api-v2 and site-v2 digests `staging/images.env` pins, and deploys
+  itself the same way ([staging/README.md](../staging/README.md)). Its pins
+  are its own, so a new api-v2 or site-v2 goes to staging first: change
+  `staging/images.env`, then promote it here by copying that digest to the
+  image's pin in `docker-compose.yml`. Production never reads
+  `staging/images.env`. The
   `site` service here is its fallback until it's removed: the proxy still
   routes staging.madgrades.com to it, for as long as DNS points here.
 
