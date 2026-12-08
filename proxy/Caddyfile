@@ -25,6 +25,13 @@ http://api.madgrades.com {
 	import upstream api-v2:8080
 }
 
+# The new site, while it's tried out before replacing madgrades.com. Search
+# engines are asked not to index it, so it doesn't compete with madgrades.com.
+http://staging.madgrades.com {
+	header X-Robots-Tag "noindex, nofollow"
+	import upstream site:8080
+}
+
 # Any other host gets no answer from the stack.
 http:// {
 	respond 421
