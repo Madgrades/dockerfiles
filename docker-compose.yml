@@ -63,7 +63,7 @@ services:
   # The new madgrades.com (Madgrades/madgrades.com v2/), served for now on
   # staging.madgrades.com. It renders pages on the server from api-v2.
   site:
-    image: ghcr.io/madgrades/site-v2:latest@sha256:ad126ac4f72e779c51468c3bdd967baccbc8d5f08ce40e47091021c687fc9570
+    image: ghcr.io/madgrades/site-v2:latest@sha256:4dd67a4595be5838e4618b71e6bba1558e2b0549aed21df19be8901f12037b53
     environment:
       # api-v2 answers only for its own host, so the site calls it by that
       # name, which the alias below points at api-v2 inside the stack.
