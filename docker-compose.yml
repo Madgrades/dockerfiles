@@ -1,7 +1,7 @@
 version: "3.9"
 x-api:
   &x-api
-  image: ghcr.io/madgrades/api.madgrades.com:latest@sha256:7bab2f94ed9611087af7ce584516ceab4f58eb44e9526bbdda1eace40999b913
+  image: ghcr.io/madgrades/api.madgrades.com:latest@sha256:78f91a857aa8d16b3407c0926a4a67a851c5c889796b87098de729bc2df98274
   # build:
   #   context: ../api.madgrades.com
   #   dockerfile: Dockerfile
