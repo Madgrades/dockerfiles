@@ -44,13 +44,32 @@ services:
   api:
     <<: *x-api
     command: .dockerfiles/run-api.sh
-    ports:
-      - '${PORT}:${PORT}'
     healthcheck:
       test: curl -s -f http://api:${PORT} >/dev/null || exit 1
       interval: 10s
       timeout: 10s
       retries: 6
+  # v2 takes the public port: it serves the v2 API, sign-in and the docs, and
+  # forwards /v1 to the Rails api, which is reachable only inside the stack.
+  api-v2:
+    image: ghcr.io/madgrades/api-v2:latest@sha256:55b75f7b72cb082331082a1306e36c69def8feb761e583d9973180089c264b24
+    environment:
+      MADGRADES_BASE_URL: ${MADGRADES_BASE_URL}
+      MADGRADES_V1_URL: "http://api:${PORT}"
+      # The same GitHub OAuth app as v1, whose callback path v2 shares.
+      MADGRADES_GITHUB_CLIENT_ID: ${GITHUB_KEY}
+      MADGRADES_GITHUB_CLIENT_SECRET: ${GITHUB_SECRET}
+      MADGRADES_COOKIE_KEY: ${MADGRADES_COOKIE_KEY}
+      MADGRADES_TRUSTED_PROXY: ${MADGRADES_TRUSTED_PROXY}
+      MADGRADES_BACKUP_DIR: /data/backups
+      MADGRADES_GITHUB_TOKEN: ${MADGRADES_GITHUB_TOKEN:-}
+    volumes:
+      - api-v2-data:/data
+    ports:
+      - '${PORT}:8080'
+    depends_on:
+      api:
+        condition: service_healthy
   database:
     image: mariadb:10.0
     command: --max_allowed_packet=1G
@@ -107,3 +126,6 @@ volumes:
     name: ${ELASTICSEARCH_DATA_VOLUME_NAME}
   seed-data:
     name: ${SEED_DATA_VOLUME_NAME}
+  # api.sqlite (accounts), its backups, and the course data releases.
+  api-v2-data:
+    name: ${API_V2_DATA_VOLUME_NAME}

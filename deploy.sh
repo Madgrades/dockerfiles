@@ -1,6 +1,6 @@
 #!/bin/bash
 # Pulls this repo and, when it changed since the last deploy, pulls the images it pins, runs
-# migrations, reseeds when the seed data changed, and starts the api. A systemd timer runs it
+# migrations, reseeds when the seed data changed, and starts the api and api-v2. A systemd timer runs it
 # (deploy/README.md). Fails if any step fails, but always starts the api again so the site
 # stays up. FORCE_DEPLOY=1 deploys an unchanged commit; FORCE_SEED=1 also reseeds.
 set -euo pipefail
@@ -32,8 +32,8 @@ start_api() {
   status=$?
   echo "Stopping containers..."
   docker compose stop || true
-  echo "Starting api..."
-  docker compose up -d api
+  echo "Starting api and api-v2..."
+  docker compose up -d api api-v2
   if [ "$status" -ne 0 ]; then
     diagnose
     echo "Deploy failed with exit code $status" >&2
