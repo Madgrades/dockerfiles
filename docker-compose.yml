@@ -73,6 +73,9 @@ services:
       # The proxy sets X-Forwarded-For to the visitor's address.
       TRUSTED_PROXY: 'true'
       UPTIME_ROBOT_API_KEY: ${UPTIME_ROBOT_API_KEY:-}
+      # Public IDs, the same ones v1 loads: AdSense Auto ads and Google Analytics.
+      ADSENSE_CLIENT: ca-pub-4989384835950777
+      GA4_ID: G-B98Z7LLBL2
     depends_on:
       - api-v2
   # v2 serves the v2 API, sign-in and the docs for api.madgrades.com, and
