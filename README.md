@@ -55,3 +55,7 @@ To run multiple instances, configure a new environment variables file, e.g. `.en
 ```bash
 docker compose --env-file=.env.dev up frontend api --detach
 ```
+
+## Deploying
+
+Production deploys itself from `main`: see [deploy/README.md](deploy/README.md).

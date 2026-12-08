@@ -1,0 +1,14 @@
+# Each merged update is deployed: the server pulls this repo and the images
+# it pins (deploy/README.md).
+version: 2
+updates:
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: daily
+    ignore:
+      # Major versions of the databases need a migration plan, not a bump.
+      - dependency-name: mariadb
+        update-types: ["version-update:semver-major"]
+      - dependency-name: elasticsearch
+        update-types: ["version-update:semver-major"]

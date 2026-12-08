@@ -1,17 +1,30 @@
 #!/bin/bash
-# Pulls the latest images, runs migrations, reseeds when the seed data changed, and starts the api.
-# Fails if any step fails, but always starts the api again so the site stays up.
+# Pulls this repo and, when it changed since the last deploy, pulls the images it pins, runs
+# migrations, reseeds when the seed data changed, and starts the api. A systemd timer runs it
+# (deploy/README.md). Fails if any step fails, but always starts the api again so the site
+# stays up. FORCE_DEPLOY=1 deploys an unchanged commit; FORCE_SEED=1 also reseeds.
 set -euo pipefail
+cd "$(dirname "$0")"
+
+# The commit last deployed, so an unchanged repo costs nothing.
+DEPLOYED_FILE=.deployed
+
+git pull --ff-only --quiet
+COMMIT=$(git rev-parse HEAD)
+if [ "$(cat "$DEPLOYED_FILE" 2>/dev/null)" == "$COMMIT" ] \
+  && [ "${FORCE_DEPLOY:-}" != "1" ] && [ "${FORCE_SEED:-}" != "1" ]; then
+  exit 0
+fi
+echo "Deploying $COMMIT"
 
 FETCH_SEED_DATA_CONTAINER=fetch-seed-data
 
 # Prints what usually explains a failed seed.
 diagnose() {
-  echo "::group::Diagnostics"
+  echo "Diagnostics:"
   df -h || true
   free -m || true
   docker compose logs --tail=200 seed elasticsearch || true
-  echo "::endgroup::"
 }
 
 # Starts the api however the script exits.
@@ -24,6 +37,8 @@ start_api() {
   if [ "$status" -ne 0 ]; then
     diagnose
     echo "Deploy failed with exit code $status" >&2
+  else
+    echo "$COMMIT" >"$DEPLOYED_FILE"
   fi
   exit "$status"
 }
