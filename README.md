@@ -60,4 +60,6 @@ docker compose --env-file=.env.dev up frontend api --detach
 
 Production deploys itself from `main`: see [deploy/README.md](deploy/README.md).
 Staging (staging.madgrades.com) runs on its own host and deploys itself from
-`main` too: see [staging/README.md](staging/README.md).
+`main` too, at its own api-v2 and site-v2 pins in `staging/images.env`:
+deploying to staging is changing a pin there, and promoting to production is
+copying it to `docker-compose.yml`. See [staging/README.md](staging/README.md).

@@ -24,12 +24,26 @@ production server keeps api.madgrades.com and v1.
 
 ## Deploying
 
-Staging runs the api-v2 and site-v2 digests `../docker-compose.yml` pins:
-`./compose` reads them from there. A merged pin deploys to production's
-api.madgrades.com and to staging. A systemd user timer runs `deploy.sh` every
-five minutes. It pulls `main`, and when the commit changed, it pulls the
-images and rolls api-v2, then the site, with `../deploy/rollout.sh`. It never
-touches production.
+Staging runs the api-v2 and site-v2 digests `images.env` pins, its own,
+apart from production's in `../docker-compose.yml`, so staging can run a
+newer image than production. `./compose` reads them from there.
+
+- Deploying to staging is changing a pin in `images.env` to the new image's
+  digest, such as `SITE_V2_IMAGE=ghcr.io/madgrades/site-v2:sha-<commit>@sha256:<digest>`,
+  and merging that. Production doesn't read `images.env`, so it's
+  unchanged.
+- Promoting to production, once staging looks right, is copying the
+  digest from `images.env` to the same image's pin in
+  `../docker-compose.yml` (keep that file's tag, such as `:latest`) and
+  merging that ([deploy/README.md](../deploy/README.md)). Staging already
+  runs it, so only production changes.
+- Dependabot bumps only `../docker-compose.yml`, so a Dependabot PR for
+  api-v2 or site-v2 deploys to production alone. To try it on staging
+  first, put its digest in `images.env` before merging it.
+
+A systemd user timer runs `deploy.sh` every five minutes. It pulls `main`,
+and when the commit changed, it pulls the images and rolls api-v2, then the
+site, with `../deploy/rollout.sh`. It never touches production.
 
 A rollout drops no request. It starts a second container with the new
 config beside the old one, waits until Docker reports it healthy (each
@@ -87,6 +101,8 @@ then reload. Point the
 - Last deploys: `journalctl --user -u madgrades-staging-deploy.service -n 50`.
 - Deploy now: `systemctl --user start madgrades-staging-deploy.service`, or
   `FORCE_DEPLOY=1 ./deploy.sh` for an unchanged commit.
+- Don't set `SITE_V2_IMAGE` or `API_V2_IMAGE` by hand to try an image: the
+  next deploy rolls back to `images.env`. Pin it there instead.
 - Replace a container without dropping requests, such as to clear the
   site's cache: `COMPOSE=./compose ../deploy/rollout.sh --force site`. Not
   `./compose restart`, which takes it down meanwhile.

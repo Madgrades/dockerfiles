@@ -3,8 +3,8 @@
 # site-v2 calling it. The host's own Caddy serves the site (README.md).
 #
 # Run it through ./compose, not docker compose: ./compose sets API_V2_IMAGE
-# and SITE_V2_IMAGE to the digests ../docker-compose.yml pins, so pinning a
-# digest there deploys here too.
+# and SITE_V2_IMAGE to the digests images.env pins, staging's own, apart
+# from production's in ../docker-compose.yml.
 name: madgrades-staging
 
 services:
