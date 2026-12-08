@@ -27,11 +27,11 @@ diagnose() {
   docker compose logs --tail=200 seed elasticsearch || true
 }
 
-# Starts the api however the script exits.
+# Starts the api however the script exits. It doesn't stop anything first: up -d recreates only
+# the services whose image or config changed, so the database and Elasticsearch stay up and
+# madgrades.com doesn't go down on every deploy.
 start_api() {
   status=$?
-  echo "Stopping containers..."
-  docker compose stop || true
   echo "Starting api, api-v2, site and proxy..."
   docker compose up -d api api-v2 site proxy
   if [ "$status" -ne 0 ]; then
