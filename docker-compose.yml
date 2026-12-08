@@ -60,6 +60,21 @@ services:
       - '${PORT}:80'
     depends_on:
       - api-v2
+  # The new madgrades.com (Madgrades/madgrades.com v2/), served for now on
+  # staging.madgrades.com. It renders pages on the server from api-v2.
+  site:
+    image: ghcr.io/madgrades/site-v2:latest@sha256:2848a8fbdf204c98b7ac5d3cc2bdcef46791f884861374d64d0566cdc273f1a5
+    environment:
+      # api-v2 answers only for its own host, so the site calls it by that
+      # name, which the alias below points at api-v2 inside the stack.
+      API_URL: http://api.madgrades.com:8080
+      SITE_ORIGIN: https://staging.madgrades.com
+      SITE_KEY: ${STAGING_SITE_KEY}
+      # The proxy sets X-Forwarded-For to the visitor's address.
+      TRUSTED_PROXY: 'true'
+      UPTIME_ROBOT_API_KEY: ${UPTIME_ROBOT_API_KEY:-}
+    depends_on:
+      - api-v2
   # v2 serves the v2 API, sign-in and the docs for api.madgrades.com, and
   # forwards /v1 to the Rails api, which is reachable only inside the stack.
   api-v2:
@@ -72,6 +87,10 @@ services:
     volumes:
       - api-v2-data:/data
       - ./api-v2/config.textproto:/etc/madgrades/config.textproto:ro
+    networks:
+      default:
+        aliases:
+          - api.madgrades.com
     depends_on:
       api:
         condition: service_healthy
