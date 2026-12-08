@@ -1,0 +1,31 @@
+# The stack's front door: routes each host Cloudflare sends to its service.
+# Cloudflare reaches the origin over plain HTTP for now, so Caddy serves no
+# TLS itself.
+{
+	auto_https off
+	admin off
+	servers {
+		# The firewall lets only Cloudflare reach the web ports
+		# (deploy/firewall.sh), so every peer is Cloudflare, and the
+		# visitor's address is the CF-Connecting-IP it sets.
+		trusted_proxies static 0.0.0.0/0 ::/0
+		client_ip_headers CF-Connecting-IP
+	}
+}
+
+(upstream) {
+	reverse_proxy {args[0]} {
+		# One address, the visitor's, so the services' per-visitor rate
+		# limits see the visitor rather than Cloudflare or this proxy.
+		header_up X-Forwarded-For {client_ip}
+	}
+}
+
+http://api.madgrades.com {
+	import upstream api-v2:8080
+}
+
+# Any other host gets no answer from the stack.
+http:// {
+	respond 421
+}

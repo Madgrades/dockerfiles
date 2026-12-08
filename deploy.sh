@@ -32,8 +32,8 @@ start_api() {
   status=$?
   echo "Stopping containers..."
   docker compose stop || true
-  echo "Starting api and api-v2..."
-  docker compose up -d api api-v2
+  echo "Starting api, api-v2 and proxy..."
+  docker compose up -d api api-v2 proxy
   if [ "$status" -ne 0 ]; then
     diagnose
     echo "Deploy failed with exit code $status" >&2
