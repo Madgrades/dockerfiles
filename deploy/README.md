@@ -13,8 +13,15 @@ key, no secrets, no workflow that reaches it.
 - A systemd timer on the server runs `deploy.sh` every five minutes. It
   pulls `main` over HTTPS, and when the commit differs from the last one it
   deployed (kept in `.deployed`), it pulls the images, runs migrations,
-  reseeds when the seed data's image changed, and restarts the api. An
-  unchanged commit does nothing.
+  reseeds when the seed data's image changed, and restarts the api, api-v2
+  and the proxy. An unchanged commit does nothing.
+- The proxy (Caddy, `proxy/Caddyfile`) is the only service on the public
+  port. It routes each host Cloudflare sends to its service and refuses
+  others with 421, and it sets `X-Forwarded-For` to the visitor's address
+  from `CF-Connecting-IP`, so the services' rate limits count visitors.
+- `deploy.sh` runs from the checkout it pulls, but bash keeps running the
+  copy it started with. When a commit changes `deploy.sh` itself, pull on
+  the server first, then start `madgrades-deploy.service`.
 - Course data for v2 doesn't need a deploy: v2 checks course-db's releases
   hourly and swaps new data in itself.
 - Rolling back is reverting the PR on `main`.

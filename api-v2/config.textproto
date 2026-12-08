@@ -21,9 +21,11 @@ github_app {
   client_id: "b989e6efaa5d026d1beb"
 }
 
-# Cloudflare appends the client's address to X-Forwarded-For. This is only
-# safe while the firewall lets nothing but Cloudflare reach the server, since
-# otherwise a client could choose the address its rate limit is counted for.
+# The proxy sets X-Forwarded-For to the visitor's address, the
+# CF-Connecting-IP that Cloudflare sets (proxy/Caddyfile). api-v2 publishes no
+# port, so only the proxy reaches it, and the firewall lets only Cloudflare
+# reach the proxy. Without that, a client could choose the address its rate
+# limit is counted for.
 trusted_proxy: true
 
 # The Rails api inside the stack, on the port docker-compose.yml gives it.
