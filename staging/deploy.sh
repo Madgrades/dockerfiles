@@ -18,13 +18,20 @@ fi
 echo "Deploying $COMMIT"
 
 ./compose pull --quiet
+# api-v2 and the site roll (../deploy/rollout.sh): each new container starts
+# beside the old one, which stops once the new one is healthy, so a deploy
+# drops no request.
+export COMPOSE=./compose
 API_BEFORE=$(./compose ps -q api-v2)
-./compose up -d --remove-orphans
+../deploy/rollout.sh api-v2
 # The site caches API answers in memory by data version only, so a new api-v2
-# alone would leave stale pages until the data changes.
+# also gets a new site, or pages stay stale until the data changes.
+SITE_FORCE=()
 if [ "$(./compose ps -q api-v2)" != "$API_BEFORE" ]; then
-  echo "api-v2 changed, restarting the site..."
-  ./compose restart site
+  SITE_FORCE=(--force)
 fi
+../deploy/rollout.sh "${SITE_FORCE[@]}" site
+# Anything else, such as a removed service. The rolled ones are current.
+./compose up -d --remove-orphans
 echo "$COMMIT" >"$DEPLOYED_FILE"
 echo "Done"

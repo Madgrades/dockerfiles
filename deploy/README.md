@@ -22,6 +22,11 @@ key, no secrets, no workflow that reaches it.
 - `deploy.sh` runs from the checkout it pulls, but bash keeps running the
   copy it started with. When a commit changes `deploy.sh` itself, pull on
   the server first, then start `madgrades-deploy.service`.
+- Here `deploy.sh` still replaces api-v2 by recreating it, so the public
+  API refuses connections for the second or two the new container takes to
+  start. Staging rolls instead (`rollout.sh`, staging/README.md), and
+  api-v2 will too here once `rollout.sh` is checked against this server's
+  older Docker Compose (Madgrades/dockerfiles#36).
 - Course data for v2 doesn't need a deploy: v2 checks course-db's releases
   hourly and swaps new data in itself.
 - Rolling back is reverting the PR on `main`.

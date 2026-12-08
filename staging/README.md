@@ -28,9 +28,23 @@ Staging runs the api-v2 and site-v2 digests `../docker-compose.yml` pins:
 `./compose` reads them from there. A merged pin deploys to production's
 api.madgrades.com and to staging. A systemd user timer runs `deploy.sh` every
 five minutes. It pulls `main`, and when the commit changed, it pulls the
-images and starts whatever changed, then restarts the site if api-v2 changed
-(the site caches API answers by data version). It never touches
-production.
+images and rolls api-v2, then the site, with `../deploy/rollout.sh`. It never
+touches production.
+
+A rollout drops no request. It starts a second container with the new
+config beside the old one, waits until Docker reports it healthy (each
+image's `HEALTHCHECK`: api-v2 has course data; the site's `/healthz` answers
+and reaches api-v2), then stops the old one, which stops accepting
+connections and finishes its requests in flight within `stop_grace_period`.
+Caddy and the site reach a service by its Docker DNS name, which lists both
+containers while they overlap, and both try the next address when one
+refuses; Caddy also tries a failed request again for up to 5 s
+(`lb_try_duration`), and the site retries api-v2's `UNAVAILABLE` for about
+3 s. A new container that isn't healthy within 5 minutes is removed, the old
+one keeps serving, and the deploy fails and tries again on the next run.
+When api-v2 changes, the site rolls too, since it caches API answers by data
+version. Why this rather than the docker-rollout plugin, blue and green
+services or Caddy retries alone: Madgrades/madgrades.com docs/DECISIONS.md.
 
 When a commit changes `deploy.sh` itself, run `git pull` in the clone first,
 then `systemctl --user start madgrades-staging-deploy.service`.
@@ -60,7 +74,11 @@ Then add `Caddyfile`'s block to `~/web/Caddyfile` and reload Caddy without
 restarting it: `docker exec web-caddy-1 caddy reload --config
 /etc/caddy/Caddyfile --adapter caddyfile`. Caddy's Caddyfile is a bind-mounted
 file, so edit it in place (`>>` or an editor that keeps the file), not with
-`sed -i`, which swaps in a new file the container doesn't see. Point the
+`sed -i`, which swaps in a new file the container doesn't see. If the mount
+is already detached (`ls -i` shows a different inode on the host than in
+the container), write the same file into the container too, in place:
+`docker exec -i web-caddy-1 sh -c 'cat >/etc/caddy/Caddyfile' <~/web/Caddyfile`,
+then reload. Point the
 `staging` A record at the host, proxied.
 
 ## Operating it
@@ -69,4 +87,7 @@ file, so edit it in place (`>>` or an editor that keeps the file), not with
 - Last deploys: `journalctl --user -u madgrades-staging-deploy.service -n 50`.
 - Deploy now: `systemctl --user start madgrades-staging-deploy.service`, or
   `FORCE_DEPLOY=1 ./deploy.sh` for an unchanged commit.
+- Replace a container without dropping requests, such as to clear the
+  site's cache: `COMPOSE=./compose ../deploy/rollout.sh --force site`. Not
+  `./compose restart`, which takes it down meanwhile.
 - Resource use: `docker stats --no-stream`.
