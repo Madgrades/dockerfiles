@@ -53,7 +53,7 @@ services:
   # v2 takes the public port: it serves the v2 API, sign-in and the docs, and
   # forwards /v1 to the Rails api, which is reachable only inside the stack.
   api-v2:
-    image: ghcr.io/madgrades/api-v2:latest@sha256:c5a3fc91f4687a6e6bc4ae6e2914f48b693c3b864cac449fc3d8b421a877f039
+    image: ghcr.io/madgrades/api-v2:latest@sha256:44bc2782952a0f641d5ec18775b155848e1b826e0b2db41c7608971529c90f59
     environment:
       MADGRADES_CONFIG: /etc/madgrades/config.textproto
       MADGRADES_GITHUB_CLIENT_SECRET: ${GITHUB_SECRET}
