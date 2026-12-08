@@ -68,7 +68,7 @@ services:
       api:
         condition: service_healthy
   database:
-    image: mariadb:10.0
+    image: mariadb:10.11
     command: --max_allowed_packet=1G
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
