@@ -81,7 +81,7 @@ services:
   # v2 serves the v2 API, sign-in and the docs for api.madgrades.com, and
   # forwards /v1 to the Rails api, which is reachable only inside the stack.
   api-v2:
-    image: ghcr.io/madgrades/api-v2:latest@sha256:78e4d868b754864cc4bda2b7de2c873f5125e887e750c0bc4ef1945f650a88ba
+    image: ghcr.io/madgrades/api-v2:latest@sha256:59273ca057aa8c5872f92fd79c5d58a8df8f77d3cb9045bd23a4c8e9a03cef3e
     environment:
       MADGRADES_CONFIG: /etc/madgrades/config.textproto
       MADGRADES_GITHUB_CLIENT_SECRET: ${GITHUB_SECRET}
