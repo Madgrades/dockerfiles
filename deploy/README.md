@@ -25,6 +25,11 @@ key, no secrets, no workflow that reaches it.
 - Course data for v2 doesn't need a deploy: v2 checks course-db's releases
   hourly and swaps new data in itself.
 - Rolling back is reverting the PR on `main`.
+- Staging, staging.madgrades.com, runs on its own host from `staging/`, at
+  the api-v2 and site-v2 digests `docker-compose.yml` pins, and deploys
+  itself the same way ([staging/README.md](../staging/README.md)). The
+  `site` service here is its fallback until it's removed: the proxy still
+  routes staging.madgrades.com to it, for as long as DNS points here.
 
 ## Installing on the server
 

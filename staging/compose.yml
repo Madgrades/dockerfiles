@@ -1,0 +1,65 @@
+# The v2 staging stack, staging.madgrades.com, on the staging host
+# (dev.keenant.com): api-v2 with its own api.sqlite and course data, and
+# site-v2 calling it. The host's own Caddy serves the site (README.md).
+#
+# Run it through ./compose, not docker compose: ./compose sets API_V2_IMAGE
+# and SITE_V2_IMAGE to the digests ../docker-compose.yml pins, so pinning a
+# digest there deploys here too.
+name: madgrades-staging
+
+services:
+  api-v2:
+    image: ${API_V2_IMAGE:?run through ./compose}
+    restart: unless-stopped
+    environment:
+      MADGRADES_CONFIG: /etc/madgrades/config.textproto
+      MADGRADES_GITHUB_TOKEN: ${MADGRADES_GITHUB_TOKEN:-}
+    volumes:
+      - api-v2-data:/data
+      - ./api-v2.textproto:/etc/madgrades/config.textproto:ro
+    # The host runs other apps; these keep Madgrades from starving them.
+    cpus: 1.5
+    mem_limit: 768m
+    labels:
+      # Pinned by digest and deployed by deploy.sh, so the host's
+      # Watchtower leaves it alone.
+      com.centurylinklabs.watchtower.enable: "false"
+
+  site:
+    image: ${SITE_V2_IMAGE:?run through ./compose}
+    restart: unless-stopped
+    environment:
+      # api-v2 answers only for the host its base_uri names
+      # (api-v2.textproto).
+      API_URL: http://api-v2:8080
+      SITE_ORIGIN: https://staging.madgrades.com
+      SITE_KEY: ${SITE_KEY:?set in .env}
+      # Caddy sets X-Forwarded-For to the visitor's address.
+      TRUSTED_PROXY: "true"
+      UPTIME_ROBOT_API_KEY: ${UPTIME_ROBOT_API_KEY:-}
+      # Public IDs, the same ones v1 loads: AdSense Auto ads and Google Analytics.
+      ADSENSE_CLIENT: ca-pub-4989384835950777
+      GA4_ID: G-B98Z7LLBL2
+    depends_on:
+      - api-v2
+    cpus: 1
+    mem_limit: 512m
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    networks:
+      default:
+      # The host's Caddy (the "web" Compose project) reaches the site on
+      # its network by this name. Only the site joins it; api-v2 stays
+      # private to this stack.
+      web:
+        aliases:
+          - madgrades-staging-site
+
+networks:
+  web:
+    external: true
+    name: web_default
+
+volumes:
+  # api.sqlite (the site key), its backups, and the course data releases.
+  api-v2-data:
