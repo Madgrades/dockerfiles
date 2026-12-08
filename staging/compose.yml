@@ -7,13 +7,6 @@
 # digest there deploys here too.
 name: madgrades-staging
 
-x-logging: &logging
-  # The host's other apps share its disk.
-  driver: json-file
-  options:
-    max-size: 10m
-    max-file: "3"
-
 services:
   api-v2:
     image: ${API_V2_IMAGE:?run through ./compose}
@@ -31,7 +24,6 @@ services:
       # Pinned by digest and deployed by deploy.sh, so the host's
       # Watchtower leaves it alone.
       com.centurylinklabs.watchtower.enable: "false"
-    logging: *logging
 
   site:
     image: ${SITE_V2_IMAGE:?run through ./compose}
@@ -54,7 +46,6 @@ services:
     mem_limit: 512m
     labels:
       com.centurylinklabs.watchtower.enable: "false"
-    logging: *logging
     networks:
       default:
       # The host's Caddy (the "web" Compose project) reaches the site on

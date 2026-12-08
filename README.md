@@ -59,3 +59,5 @@ docker compose --env-file=.env.dev up frontend api --detach
 ## Deploying
 
 Production deploys itself from `main`: see [deploy/README.md](deploy/README.md).
+Staging (staging.madgrades.com) runs on its own host and deploys itself from
+`main` too: see [staging/README.md](staging/README.md).
