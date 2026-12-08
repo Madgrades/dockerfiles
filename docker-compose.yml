@@ -63,7 +63,7 @@ services:
   # The new madgrades.com (Madgrades/madgrades.com v2/), served for now on
   # staging.madgrades.com. It renders pages on the server from api-v2.
   site:
-    image: ghcr.io/madgrades/site-v2:latest@sha256:2085d5fa835bc1178cca173beadd7f404e45323e91e6681e52cbf2d2fcd2206e
+    image: ghcr.io/madgrades/site-v2:latest@sha256:e97e922b3395724108186f159f3f758872bdebbe3e2c56ada1b25eaafd0e0443
     environment:
       # api-v2 answers only for its own host, so the site calls it by that
       # name, which the alias below points at api-v2 inside the stack.
@@ -81,7 +81,7 @@ services:
   # v2 serves the v2 API, sign-in and the docs for api.madgrades.com, and
   # forwards /v1 to the Rails api, which is reachable only inside the stack.
   api-v2:
-    image: ghcr.io/madgrades/api-v2:latest@sha256:cba57d3e90964113827f56fa1f982770621805f395b2cdd526ae385f89dfa0d2
+    image: ghcr.io/madgrades/api-v2:latest@sha256:5fac17eb1797028559cf15fbd6e5ce53148b9de0b758eb114b3d2d66c17785ae
     environment:
       MADGRADES_CONFIG: /etc/madgrades/config.textproto
       MADGRADES_GITHUB_CLIENT_SECRET: ${GITHUB_SECRET}
