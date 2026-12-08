@@ -128,7 +128,7 @@ services:
       timeout: 10s
       retries: 6
   frontend:
-    image: ghcr.io/madgrades/madgrades.com:latest@sha256:60fb4d55eb693eb4eb7c29cfbf2760d2dd452a924138fbe870f960fa09d5806e
+    image: ghcr.io/madgrades/madgrades.com:latest@sha256:3e4b8a332df29b89a4c766e8074e4666dcf95d066242d6be4dcd0cb6da58f9b1
     environment:
       REACT_APP_MADGRADES_API: '${REACT_APP_MADGRADES_API}'
       REACT_APP_URL: '${REACT_APP_URL}'
