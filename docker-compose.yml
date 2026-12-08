@@ -83,7 +83,7 @@ services:
       timeout: 10s
       retries: 6
   elasticsearch:
-    image: elasticsearch:8.11.0
+    image: elasticsearch:8.19.26
     environment:
       - discovery.type=single-node
       - xpack.security.enabled=false
