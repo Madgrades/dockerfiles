@@ -31,6 +31,11 @@ trusted_proxy: true
 # The Rails api inside the stack, on the port docker-compose.yml gives it.
 v1_uri: "http://api:3000"
 
+# madgrades.com still serves v1, which knows courses by their legacy IDs and
+# has no instructor or subject pages, so MCP results link to v1's pages. Delete
+# this line when madgrades.com serves v2.
+site_links: SITE_LINKS_V1
+
 course_data {
   dir: "/data"
   update_interval { seconds: 3600 }
