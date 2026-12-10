@@ -32,6 +32,11 @@ http://staging.madgrades.com {
 	import upstream site:8080
 }
 
+# Redirect www.madgrades.com to the apex domain, preserving path and query.
+http://www.madgrades.com {
+	redir https://madgrades.com{uri} permanent
+}
+
 # Any other host gets no answer from the stack.
 http:// {
 	respond 421
