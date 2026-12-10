@@ -10,6 +10,19 @@ cd "$(dirname "$0")"
 DEPLOYED_FILE=.deployed
 
 git pull --ff-only --quiet
+
+# The proxy mounts proxy/Caddyfile, so up -d doesn't notice a change to it, and
+# Caddy's admin API is off, so it can't reload. Restart it whenever the file
+# differs from the one it last loaded, even when nothing else changed.
+CADDYFILE_LOADED=.proxy-caddyfile
+caddyfile_hash=$(sha256sum proxy/Caddyfile | cut -d' ' -f1)
+if [ "$(cat "$CADDYFILE_LOADED" 2>/dev/null)" != "$caddyfile_hash" ]; then
+  echo "Restarting proxy for its changed Caddyfile..."
+  docker compose up -d --no-deps proxy
+  docker compose restart proxy
+  echo "$caddyfile_hash" >"$CADDYFILE_LOADED"
+fi
+
 COMMIT=$(git rev-parse HEAD)
 if [ "$(cat "$DEPLOYED_FILE" 2>/dev/null)" == "$COMMIT" ] \
   && [ "${FORCE_DEPLOY:-}" != "1" ] && [ "${FORCE_SEED:-}" != "1" ]; then
