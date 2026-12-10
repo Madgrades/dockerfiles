@@ -70,7 +70,7 @@ services:
       # name, which the alias below points at api-v2 inside the stack.
       API_URL: http://api.madgrades.com:8080
       SITE_ORIGIN: https://beta.madgrades.com
-      SITE_KEY: ${STAGING_SITE_KEY}
+      SITE_KEY: ${BETA_SITE_KEY}
       # The proxy sets X-Forwarded-For to the visitor's address.
       TRUSTED_PROXY: 'true'
       UPTIME_ROBOT_API_KEY: ${UPTIME_ROBOT_API_KEY:-}
