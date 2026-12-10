@@ -11,7 +11,8 @@ DEPLOYED_FILE=.deployed
 
 git pull --ff-only --quiet
 COMMIT=$(git rev-parse HEAD)
-if [ "$(cat "$DEPLOYED_FILE" 2>/dev/null)" == "$COMMIT" ] \
+PREVIOUS=$(cat "$DEPLOYED_FILE" 2>/dev/null || true)
+if [ "$PREVIOUS" == "$COMMIT" ] \
   && [ "${FORCE_DEPLOY:-}" != "1" ] && [ "${FORCE_SEED:-}" != "1" ]; then
   exit 0
 fi
@@ -34,6 +35,12 @@ start_api() {
   status=$?
   echo "Starting api, api-v2, site and proxy..."
   docker compose up -d api api-v2 site proxy
+  # The Caddyfile is mounted, not part of the proxy's config, so up -d leaves a
+  # changed one unread. Caddy's admin API is off, so restart it to load it.
+  if [ -z "$PREVIOUS" ] || ! git diff --quiet "$PREVIOUS" "$COMMIT" -- proxy/Caddyfile; then
+    echo "Restarting proxy for its changed Caddyfile..."
+    docker compose restart proxy
+  fi
   if [ "$status" -ne 0 ]; then
     diagnose
     echo "Deploy failed with exit code $status" >&2
