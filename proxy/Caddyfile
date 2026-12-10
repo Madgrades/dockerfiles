@@ -25,9 +25,9 @@ http://api.madgrades.com {
 	import upstream api-v2:8080
 }
 
-# The new site, while it's tried out before replacing madgrades.com. Search
+# The new site's public beta, before it replaces madgrades.com. Search
 # engines are asked not to index it, so it doesn't compete with madgrades.com.
-http://staging.madgrades.com {
+http://beta.madgrades.com {
 	header X-Robots-Tag "noindex, nofollow"
 	import upstream site:8080
 }

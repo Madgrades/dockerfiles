@@ -36,9 +36,10 @@ key, no secrets, no workflow that reaches it.
   are its own, so a new api-v2 or site-v2 goes to staging first: change
   `staging/images.env`, then promote it here by copying that digest to the
   image's pin in `docker-compose.yml`. Production never reads
-  `staging/images.env`. The
-  `site` service here is its fallback until it's removed: the proxy still
-  routes staging.madgrades.com to it, for as long as DNS points here.
+  `staging/images.env`.
+- The public beta, beta.madgrades.com, is the `site` service here, on
+  production's api-v2. Promoting a site-v2 that staging has run to beta is
+  copying its digest from `staging/images.env` to the `site` pin.
 
 ## Installing on the server
 
