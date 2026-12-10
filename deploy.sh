@@ -10,9 +10,21 @@ cd "$(dirname "$0")"
 DEPLOYED_FILE=.deployed
 
 git pull --ff-only --quiet
+
+# The proxy mounts proxy/Caddyfile, so up -d doesn't notice a change to it, and
+# Caddy's admin API is off, so it can't reload. Restart it whenever the file
+# differs from the one it last loaded, even when nothing else changed.
+CADDYFILE_LOADED=.proxy-caddyfile
+caddyfile_hash=$(sha256sum proxy/Caddyfile | cut -d' ' -f1)
+if [ "$(cat "$CADDYFILE_LOADED" 2>/dev/null)" != "$caddyfile_hash" ]; then
+  echo "Restarting proxy for its changed Caddyfile..."
+  docker compose up -d --no-deps proxy
+  docker compose restart proxy
+  echo "$caddyfile_hash" >"$CADDYFILE_LOADED"
+fi
+
 COMMIT=$(git rev-parse HEAD)
-PREVIOUS=$(cat "$DEPLOYED_FILE" 2>/dev/null || true)
-if [ "$PREVIOUS" == "$COMMIT" ] \
+if [ "$(cat "$DEPLOYED_FILE" 2>/dev/null)" == "$COMMIT" ] \
   && [ "${FORCE_DEPLOY:-}" != "1" ] && [ "${FORCE_SEED:-}" != "1" ]; then
   exit 0
 fi
@@ -35,12 +47,6 @@ start_api() {
   status=$?
   echo "Starting api, api-v2, site and proxy..."
   docker compose up -d api api-v2 site proxy
-  # The Caddyfile is mounted, not part of the proxy's config, so up -d leaves a
-  # changed one unread. Caddy's admin API is off, so restart it to load it.
-  if [ -z "$PREVIOUS" ] || ! git diff --quiet "$PREVIOUS" "$COMMIT" -- proxy/Caddyfile; then
-    echo "Restarting proxy for its changed Caddyfile..."
-    docker compose restart proxy
-  fi
   if [ "$status" -ne 0 ]; then
     diagnose
     echo "Deploy failed with exit code $status" >&2
