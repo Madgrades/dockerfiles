@@ -56,6 +56,80 @@ http://{$MADGRADES_API_HOST} {
 	import from_edge api-v2:8080
 }
 
+# A site host whose visitors now belong on another one: the beta, since
+# madgrades.com serves the new variant through the split. On only when
+# MADGRADES_SITE_MOVED_TO is set (compose.beta.yml), as an origin such as
+# https://madgrades.com. Each visitor's request then answers 302 (not 301:
+# browsers would keep it) to the same path and query there, with
+# variant=new, which the split turns into the visitor's choice, and
+# utm_source=beta unless the query has a utm_source.
+#
+# Staging stays: a request with the check cookie (madgrades_check, whose
+# value is never read or logged) or mg_staging=1 is served here as before.
+# ?staging=1 sets mg_staging, ?staging=0 clears it. /robots.txt, /healthz
+# and requests from inside this container are never sent away.
+(moved_site) {
+	@moved_scope {
+		expression `{env.MADGRADES_SITE_MOVED_TO} != ""`
+		client_ip {$MADGRADES_EDGE_PEERS}
+		not remote_ip 127.0.0.0/8 ::1
+		not path /robots.txt /healthz
+	}
+	vars @moved_scope moved_scope yes
+
+	# Whether a request is sent away depends on its cookies, and the CDN
+	# keys its cache on the URL alone, so these answers are never shared by
+	# a cache. Hashed assets don't change by cookie and keep their caching.
+	@moved_private {
+		vars moved_scope yes
+		not path /_astro/*
+	}
+	header @moved_private {
+		+Vary Cookie
+		>Cache-Control public private
+		>Cache-Control "s-maxage=[0-9]+, *" ""
+	}
+
+	@staging_on {
+		vars moved_scope yes
+		query staging=1
+	}
+	@staging_off {
+		vars moved_scope yes
+		query staging=0
+	}
+	@moved {
+		vars moved_scope yes
+		not header_regexp Cookie `(^|;\s*)(madgrades_check=[^;\s]|mg_staging=1(;|\s|$))`
+	}
+	@no_utm_source not query utm_source=*
+
+	handle @staging_on {
+		route {
+			header Set-Cookie "mg_staging=1; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Lax"
+			header Cache-Control no-store
+			uri query -staging
+			redir {uri} 302
+		}
+	}
+	handle @staging_off {
+		route {
+			header Set-Cookie "mg_staging=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"
+			header Cache-Control no-store
+			uri query -staging
+			redir {uri} 302
+		}
+	}
+	handle @moved {
+		route {
+			header Cache-Control no-store
+			uri query variant new
+			uri @no_utm_source query utm_source beta
+			redir {env.MADGRADES_SITE_MOVED_TO}{uri} 302
+		}
+	}
+}
+
 # The website.
 http://{$MADGRADES_SITE_HOST} {
 	# A non-production site asks search engines not to index it, so it
@@ -65,6 +139,7 @@ http://{$MADGRADES_SITE_HOST} {
 	# Compress here, so the CDN pulls about 130 KB of a course page instead
 	# of its 870 KB of raw HTML before it can answer.
 	encode zstd gzip
+	import moved_site
 	import from_edge site:8080
 }
 

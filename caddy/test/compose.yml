@@ -1,5 +1,6 @@
 # The madgrades.com split (../Caddyfile) with stand-ins for both variants,
-# for split_test.py. SPLIT_IMAGE is the stack-tools image under test.
+# for split_test.py, and a site host sent to it, as the beta is, for
+# moved_test.py. SPLIT_IMAGE is the stack-tools image under test.
 name: split-test
 
 x-caddy: &caddy
@@ -13,7 +14,8 @@ services:
       - "127.0.0.1:${SPLIT_TEST_PORT:-18380}:80"
     environment:
       MADGRADES_API_HOST: api.invalid
-      MADGRADES_SITE_HOST: site.invalid
+      MADGRADES_SITE_HOST: beta.test
+      MADGRADES_SITE_MOVED_TO: ${SITE_MOVED_TO-https://madgrades.test}
       MADGRADES_SPLIT_HOST: madgrades.test
       MADGRADES_V1_ORIGIN: http://classic:8081
       MADGRADES_REDIRECT_HOST: redirect.invalid

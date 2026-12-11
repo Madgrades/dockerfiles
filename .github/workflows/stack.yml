@@ -112,3 +112,9 @@ jobs:
         env:
           SPLIT_IMAGE: ghcr.io/madgrades/stack-tools:sha-${{ github.event.pull_request.head.sha || github.sha }}
         run: caddy/test/split_test.py
+      # A site host sent to madgrades.com, as the beta is, with its staging
+      # exceptions.
+      - name: Test the moved site
+        env:
+          SPLIT_IMAGE: ghcr.io/madgrades/stack-tools:sha-${{ github.event.pull_request.head.sha || github.sha }}
+        run: caddy/test/moved_test.py

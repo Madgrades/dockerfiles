@@ -47,7 +47,10 @@ The files:
 
 - `compose.yml`: the stack.
 - `compose.production.yml`, `compose.beta.yml`: each environment's api-v2
-  and site-v2 image pins, layered over it.
+  and site-v2 image pins, layered over it, and its own settings: the
+  rollout's share on production, and on beta `MADGRADES_SITE_MOVED_TO`,
+  which sends its visitors to madgrades.com (`moved_site` in
+  `caddy/Caddyfile`).
 - `compose.edge-network.yml`: for a host whose own reverse proxy owns the
   web ports. Caddy publishes no port and joins that proxy's network as
   `MADGRADES_EDGE_ALIAS`; point the proxy at it on port 80 and have it pass
