@@ -1,5 +1,5 @@
-# The v2 staging stack, staging.madgrades.com, on the staging host
-# (dev.keenant.com): api-v2 with its own api.sqlite and course data, and
+# The v2 staging stack, staging.madgrades.com, on the staging host:
+# api-v2 with its own api.sqlite and course data, and
 # site-v2 calling it. The host's own Caddy serves the site (README.md).
 #
 # Run it through ./compose, not docker compose: ./compose sets API_V2_IMAGE

@@ -1,0 +1,60 @@
+# The public beta, beta.madgrades.com, on the staging host beside staging:
+# its own api-v2 (own api.sqlite and course data, the same course-db releases
+# production uses) and site-v2 calling it, pinned apart from staging in
+# images.env. The host's own Caddy serves the site (Caddyfile).
+#
+# Run it through ./compose, not docker compose: ./compose sets API_V2_IMAGE
+# and SITE_V2_IMAGE to the digests images.env pins.
+name: madgrades-beta
+
+services:
+  api-v2:
+    image: ${API_V2_IMAGE:?run through ./compose}
+    restart: unless-stopped
+    environment:
+      MADGRADES_CONFIG: /etc/madgrades/config.textproto
+    volumes:
+      - api-v2-data:/data
+      - ./api-v2.textproto:/etc/madgrades/config.textproto:ro
+    stop_grace_period: 30s
+    cpus: 1.5
+    mem_limit: 768m
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+
+  site:
+    image: ${SITE_V2_IMAGE:?run through ./compose}
+    restart: unless-stopped
+    environment:
+      API_URL: http://api-v2:8080
+      SITE_ORIGIN: https://beta.madgrades.com
+      SITE_KEY: ${SITE_KEY:?set in .env}
+      TRUSTED_PROXY: "true"
+      UPTIME_ROBOT_API_KEY: ${UPTIME_ROBOT_API_KEY:-}
+      # Production's public IDs, so beta's traffic is counted with
+      # madgrades.com's and its search ad matches what launch will show.
+      ANALYTICS: gtag
+      GA4_ID: G-B98Z7LLBL2
+      WEB_VITALS_SAMPLE: "0.2"
+      ADSENSE_CLIENT: ca-pub-4989384835950777
+      ADSENSE_SEARCH_SLOT: "9736279986"
+    depends_on:
+      - api-v2
+    stop_grace_period: 30s
+    cpus: 1
+    mem_limit: 512m
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    networks:
+      default:
+      web:
+        aliases:
+          - madgrades-beta-site
+
+networks:
+  web:
+    external: true
+    name: web_default
+
+volumes:
+  api-v2-data:
