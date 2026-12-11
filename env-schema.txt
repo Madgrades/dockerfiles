@@ -61,6 +61,13 @@ SITE_KEY                        required  profile:site
 UPTIME_ROBOT_API_KEY            feature   profile:site
 GA4_ID                          optional  # compose.yml defaults to production's
 SNOWFALL_DEFAULT_ON             optional
+# Signs the owner's feature-flag cookie. The site needs it on beta and
+# production (it refuses to start without it from madgrades.com#698 on).
+# Optional here until production's .env has it, then feature profile:site
+# (madgrades.com#694), so the deployer names it before a deploy.
+MADGRADES_FLAG_KEY              optional
+# The feature-flag kill switch: flag names separated by commas, or *.
+MADGRADES_FLAGS_OFF             optional
 
 # v1
 SECRET_KEY_BASE                 required  profile:v1
