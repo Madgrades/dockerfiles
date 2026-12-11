@@ -27,3 +27,33 @@ is the rollback, and Dependabot can bump them.
 TLS ends at the CDN in front of every deployment, so Caddy publishes one
 HTTP port and needs no certificates. It reloads its Caddyfile with
 `--watch`, which drops no request, so no deploy step restarts it.
+
+## The v2 rollout splits madgrades.com at Caddy, with a small decider (2026-12)
+
+madgrades.com moves from v1 (static, served from its own host) to v2 (the
+site service) gradually: both at the same URLs, each visitor sticking to
+one, the share raised step by step (Madgrades/madgrades.com#633). Caddy
+already fronts the site, so it fronts v1 too. The one thing Caddy can't do
+is the assignment, a SHA-256 hash of the experiment, a salt and the
+visitor's id mod 10000, which keeps later experiments independent of each
+other. So `madgrades-stack split` (`stack-tools/src/split.rs`, a pure
+function plus a small HTTP server) answers Caddy's `forward_auth` with the
+variant and any cookie to set, and Caddy proxies to that variant.
+
+- Neither site knows about the rollout, and the decider is off the classic
+  path's failure modes: if it or the site doesn't answer, Caddy serves
+  classic (`handle_errors`).
+- Its settings are environment variables pinned in
+  `compose.production.yml`, and the deployer rolls it like the site (a
+  second container, then the old one stops), so a weight change is a merge
+  and drops no request. Caddy's own environment would have meant
+  recreating Caddy for every step.
+- Why not the v2 site as the front door: classic would then depend on the
+  site's process. Why not Cloudflare Workers: the request volume passes the
+  free tier, and the split would live outside this repo. Why not Caddy
+  alone: its expressions have no hash function; a bucket cookie made from
+  Caddy's request UUID would work for this split but not for independent
+  experiments later.
+- `split/golden.json` pins the hash with vectors computed independently
+  (Python's hashlib), so a later implementation in api-v2 can prove it
+  assigns the same buckets.

@@ -1,6 +1,7 @@
 //! The tools the Madgrades stack runs in its own containers (compose.yml):
 //! the deployer, which deploys each new commit of the checkout it watches,
-//! and the route tuner, which keeps a larger initial TCP window on the host's
+//! the split decider, which picks madgrades.com's variant per request during
+//! the v2 rollout, and the route tuner, which keeps a larger initial TCP window on the host's
 //! default routes. Both drive the `docker` and `ip` commands, so the image
 //! needs nothing else installed on the host.
 
@@ -9,6 +10,7 @@ mod compose;
 mod deploy;
 mod rollout;
 mod routes;
+mod split;
 
 use std::{path::PathBuf, process::ExitCode, time::Duration};
 
@@ -57,6 +59,22 @@ enum Command {
     /// runs this in a one-off container of its own service, which outlives
     /// the deployer it replaces.
     ReplaceDeployer,
+    /// Decide which variant of madgrades.com each request gets during the v2
+    /// rollout, for Caddy's forward_auth (src/split.rs).
+    Split {
+        /// The share of visitors who get the new variant, 0 to 100, with at
+        /// most two decimals.
+        #[arg(long, env = "ROLLOUT_NEW_PERCENT")]
+        new_percent: String,
+        /// "classic" sends everyone without an explicit choice to classic.
+        #[arg(long, env = "ROLLOUT_FORCE", default_value = "")]
+        force: String,
+        /// Mixed into every bucket's hash; changing it reshuffles everyone.
+        #[arg(long, env = "ROLLOUT_SALT")]
+        salt: String,
+        #[arg(long, default_value = "0.0.0.0:8080")]
+        listen: String,
+    },
     /// Keep the initial congestion and receive windows at WINDOW packets on
     /// the default IPv4 and IPv6 routes, checking every interval, since a
     /// DHCP renewal or router advert brings a route back without them.
@@ -112,6 +130,12 @@ fn run(command: Command) -> anyhow::Result<()> {
         }
         Command::Reseed => deploy::reseed(&Compose::new(current_dir()?)),
         Command::ReplaceDeployer => deploy::replace_deployer(&Compose::new(current_dir()?)),
+        Command::Split {
+            new_percent,
+            force,
+            salt,
+            listen,
+        } => split::server::serve(split::Config::parse(&new_percent, &force, &salt)?, &listen),
         Command::TuneRoutes {
             window,
             interval,

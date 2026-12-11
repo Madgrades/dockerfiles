@@ -68,6 +68,118 @@ http://{$MADGRADES_SITE_HOST} {
 	import from_edge site:8080
 }
 
+# madgrades.com during the v2 rollout: the classic variant (v1's static
+# build, proxied from MADGRADES_V1_ORIGIN) and the new one (the site service)
+# at the same URLs. The split service decides each request's variant
+# (stack-tools/src/split.rs); neither site knows about the rollout. If the
+# split service or the site can't answer, the visitor gets classic, so the
+# rollout can never take classic down. docs/DECISIONS.md in madgrades.com,
+# "The v2 rollout splits at Caddy", has the design.
+http://{$MADGRADES_SPLIT_HOST} {
+	encode zstd gzip
+
+	# One JSON line per request, with the variant and the upstream's time,
+	# for the rollout report (scripts/rollout/report). Kept on the host for
+	# up to 90 days, without addresses or headers: the visitor id is the
+	# only identifier.
+	log split {
+		output file /data/logs/split.log {
+			roll_size 100MiB
+			roll_keep 20
+			roll_keep_for 2160h
+		}
+		format filter {
+			request>headers delete
+			request>remote_ip delete
+			request>remote_port delete
+			request>client_ip delete
+			resp_headers delete
+		}
+	}
+	log_append variant {http.request.header.X-Rollout-Variant}
+	log_append reason {http.request.header.X-Rollout-Reason}
+	log_append visitor {http.request.header.X-Rollout-Visitor}
+	log_append upstream_ms {http.reverse_proxy.upstream.duration_ms}
+
+	route {
+		# The same peer check and visitor address as from_edge.
+		@stranger {
+			not client_ip {$MADGRADES_EDGE_PEERS}
+			not remote_ip 127.0.0.0/8 ::1
+		}
+		respond @stranger 403
+		vars visitor_ip {remote_host}
+		@edge client_ip {$MADGRADES_EDGE_PEERS}
+		vars @edge visitor_ip {http.request.header.{$MADGRADES_VISITOR_IP_HEADER}}
+
+		# Paths only one variant has (its scripts, images, JSON) go there
+		# without asking, so a request without cookies never gets the other
+		# variant's page in their place, at the edge cache either.
+		@new_only path /_astro/* /og/* /sources/* /suggest/* /subject-names/* /search-examples/* /shortlist/courses
+		@classic_only path /assets/*
+		request_header @new_only X-Rollout-Variant new
+		request_header @classic_only X-Rollout-Variant classic
+		@asked not path /_astro/* /og/* /sources/* /suggest/* /subject-names/* /search-examples/* /shortlist/courses /assets/*
+
+		# Everything else asks the split service. A 302 (?variant=) goes
+		# to the visitor as it is; on a 200 its headers join the request.
+		# copy_headers also drops any the visitor sent.
+		forward_auth @asked split:8080 {
+			uri /decide
+			copy_headers X-Rollout-Variant X-Rollout-Reason X-Rollout-Visitor X-Rollout-Set-Cookie
+			lb_try_duration 2s
+			lb_try_interval 100ms
+		}
+
+		# These responses depend on the visitor's cookies: never shared by a
+		# cache. Cloudflare doesn't cache HTML on this host, and won't cache
+		# a private response if a rule ever makes it eligible.
+		header @asked {
+			+Vary Cookie
+			>Cache-Control public private
+			>Cache-Control "s-maxage=[0-9]+, *" ""
+		}
+		@new_visitor header X-Rollout-Set-Cookie *
+		header @new_visitor +Set-Cookie {http.request.header.X-Rollout-Set-Cookie}
+		header X-Madgrades-Variant {http.request.header.X-Rollout-Variant}
+
+		@new header X-Rollout-Variant new
+		handle @new {
+			invoke new
+		}
+		handle {
+			invoke classic
+		}
+	}
+
+	# The split service or the new variant didn't answer: classic.
+	handle_errors 502 503 504 {
+		header X-Madgrades-Variant classic
+		invoke classic
+	}
+}
+
+&(new) {
+	reverse_proxy site:8080 {
+		header_up X-Forwarded-For {vars.visitor_ip}
+		header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
+		header_up -X-Rollout-*
+		lb_try_duration 5s
+		lb_try_interval 100ms
+	}
+}
+
+# v1's static build, which its host picks by the Host header.
+&(classic) {
+	reverse_proxy {$MADGRADES_V1_ORIGIN} {
+		header_up Host {$MADGRADES_SPLIT_HOST}
+		header_up -X-Rollout-*
+		header_up -X-Forwarded-For
+		lb_try_duration 5s
+		lb_try_interval 100ms
+	}
+}
+
 # A host name that redirects to another origin, keeping the path and query,
 # such as www to the apex domain.
 http://{$MADGRADES_REDIRECT_HOST} {

@@ -30,6 +30,7 @@ const SEED: &str = "seed";
 const API_V1: &str = "api";
 const API_V2: &str = "api-v2";
 const SITE: &str = "site";
+const SPLIT: &str = "split";
 const DEPLOYER: &str = "deployer";
 
 /// Services that hold data and start before the rest, each waited on until
@@ -37,8 +38,9 @@ const DEPLOYER: &str = "deployer";
 const DATABASES: [&str; 2] = ["database", "elasticsearch"];
 
 /// Services rolled without dropping a request, in this order: v1, then
-/// api-v2, which forwards /v1 to it, then the site, which calls api-v2.
-const ROLLED: [&str; 3] = [API_V1, API_V2, SITE];
+/// api-v2, which forwards /v1 to it, then the site, which calls api-v2,
+/// then the rollout's split decider, so a weight change drops no request.
+const ROLLED: [&str; 4] = [API_V1, API_V2, SITE, SPLIT];
 
 /// What a deploy does with the services the profiles enable.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -276,6 +278,23 @@ mod tests {
                 deployer: true,
             }
         );
+    }
+
+    #[test]
+    fn production_plan_with_the_rollout() {
+        let enabled = names(&[
+            "elasticsearch",
+            "caddy",
+            "split",
+            "database",
+            "site",
+            "api-v2",
+            "api",
+            "deployer",
+        ]);
+        let plan = plan(&enabled);
+        assert_eq!(plan.rolled, names(&["api", "api-v2", "site", "split"]));
+        assert_eq!(plan.recreated, names(&["caddy"]));
     }
 
     #[test]

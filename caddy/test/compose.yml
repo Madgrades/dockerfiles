@@ -1,0 +1,49 @@
+# The madgrades.com split (../Caddyfile) with stand-ins for both variants,
+# for split_test.py. SPLIT_IMAGE is the stack-tools image under test.
+name: split-test
+
+x-caddy: &caddy
+  image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+
+services:
+  caddy:
+    <<: *caddy
+    command: caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    ports:
+      - "127.0.0.1:${SPLIT_TEST_PORT:-18380}:80"
+    environment:
+      MADGRADES_API_HOST: api.invalid
+      MADGRADES_SITE_HOST: site.invalid
+      MADGRADES_SPLIT_HOST: madgrades.test
+      MADGRADES_V1_ORIGIN: http://classic:8081
+      MADGRADES_REDIRECT_HOST: redirect.invalid
+      MADGRADES_REDIRECT_TO: https://redirect.invalid
+      MADGRADES_EDGE_PEERS: 0.0.0.0/0 ::/0
+      MADGRADES_FRONT_PROXIES: ""
+      MADGRADES_VISITOR_IP_HEADER: CF-Connecting-IP
+      MADGRADES_SITE_NOINDEX: "false"
+    volumes:
+      - ..:/etc/caddy:ro
+  split:
+    image: ${SPLIT_IMAGE:?the stack-tools image to test}
+    command: split
+    environment:
+      ROLLOUT_NEW_PERCENT: ${ROLLOUT_NEW_PERCENT:-10}
+      ROLLOUT_FORCE: ${ROLLOUT_FORCE:-}
+      ROLLOUT_SALT: test
+  site:
+    <<: *caddy
+    environment:
+      STUB_NAME: new
+      STUB_PORT: "8080"
+      STUB_CACHE_CONTROL: public, max-age=0, s-maxage=300, stale-while-revalidate=60
+    volumes:
+      - ./stub.Caddyfile:/etc/caddy/Caddyfile:ro
+  classic:
+    <<: *caddy
+    environment:
+      STUB_NAME: classic
+      STUB_PORT: "8081"
+      STUB_CACHE_CONTROL: public, max-age=0, must-revalidate
+    volumes:
+      - ./stub.Caddyfile:/etc/caddy/Caddyfile:ro
