@@ -117,7 +117,10 @@ services:
     profiles: [site]
     # Its image is pinned per environment, in compose.<environment>.yml.
     environment:
-      API_URL: http://api-v2:8080
+      # api-v2 with a public host answers only requests for that host (421
+      # otherwise), so the site calls it by that name, an alias on the stack's
+      # network; without one, by its service name.
+      API_URL: http://${MADGRADES_API_HOST:-api-v2}:8080
       # The site's own host, or the one it shares with v1 during the rollout.
       SITE_ORIGIN: https://${MADGRADES_SITE_HOST:-${MADGRADES_SPLIT_HOST:-site.invalid}}
       SITE_KEY: ${SITE_KEY:-}
