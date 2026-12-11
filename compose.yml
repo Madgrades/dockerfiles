@@ -167,7 +167,7 @@ services:
   # whatever else changed, itself last.
   deployer:
     <<: *service
-    image: ghcr.io/madgrades/stack-tools:main@sha256:03fc9a64555ada2b391e4d147c1b241304130ce8e68bf626ac7dfff1c2a875a2
+    image: ghcr.io/madgrades/stack-tools:main@sha256:f427a7aaac82cea300988f74ca403f5b77d6bada5f97676debbd2bf107840b25
     command: deploy
     # Compose, run in here, resolves the stack's bind mounts against the
     # checkout's path, which the Docker daemon then reads on the host, so the
@@ -186,7 +186,7 @@ services:
   tune-routes:
     <<: *service
     profiles: [tune-routes]
-    image: ghcr.io/madgrades/stack-tools:main@sha256:03fc9a64555ada2b391e4d147c1b241304130ce8e68bf626ac7dfff1c2a875a2
+    image: ghcr.io/madgrades/stack-tools:main@sha256:f427a7aaac82cea300988f74ca403f5b77d6bada5f97676debbd2bf107840b25
     command: tune-routes
     network_mode: host
     cap_add:
