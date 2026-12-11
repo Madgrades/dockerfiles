@@ -1,7 +1,7 @@
 # Staging
 
 staging.madgrades.com, the v2 site while it's tried out, runs on the staging
-host, dev.keenant.com (OVH, Virginia), beside the host's other apps. The
+host, beside the host's other apps. The
 production server keeps api.madgrades.com and v1.
 
 ## What runs

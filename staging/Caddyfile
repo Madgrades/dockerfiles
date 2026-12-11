@@ -1,4 +1,4 @@
-# The staging host's Caddy (~/web/Caddyfile on dev.keenant.com) serves the
+# The staging host's Caddy (~/web/Caddyfile on the staging host) serves the
 # staging site with this block. The zone's SSL mode is Flexible, so
 # Cloudflare reaches the origin over plain HTTP, as on the production server.
 # The host has no Cloudflare-only firewall, so the block itself refuses any
