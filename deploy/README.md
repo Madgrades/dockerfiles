@@ -39,7 +39,9 @@ key, no secrets, no workflow that reaches it.
   `staging/images.env`.
 - The public beta, beta.madgrades.com, runs beside staging on the staging
   host from `beta/`, at its own pins in `beta/images.env`
-  ([beta/README.md](../beta/README.md)).
+  ([beta/README.md](../beta/README.md)). It can move to a dedicated host
+  of its own, which `bootstrap-host.sh` prepares
+  ([host/README.md](../host/README.md)).
 
 ## Installing on the server
 

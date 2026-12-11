@@ -1,5 +1,6 @@
 # The staging host's Caddy (~/web/Caddyfile on the staging host) serves
-# beta.madgrades.com with this block, the same way as staging's
+# beta.madgrades.com with this block, and a dedicated host's Caddy mounts
+# this file as it is (../host/Caddyfile). It works the same way as staging's
 # (../staging/Caddyfile, which explains the Cloudflare-only peers and the
 # retries during a rollout).
 http://beta.madgrades.com {

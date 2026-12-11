@@ -16,6 +16,10 @@ to `../staging/`), so it deploys and rolls out the same way
   site calls it.
 - `Caddyfile` is the block the host's Caddy (`~/web/Caddyfile`) serves
   beta.madgrades.com with.
+- It can also run on a dedicated host of its own, with that host's Caddy
+  in front and limits for 1 vCPU and 1 GB of RAM from `../host/`; see
+  [../host/README.md](../host/README.md), which also moves it there from
+  the staging host.
 - `.env` (mode 600, gitignored) holds `SITE_KEY`, beta's site key in its own
   api-v2, and the optional `UPTIME_ROBOT_API_KEY`.
 
