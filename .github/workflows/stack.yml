@@ -1,13 +1,17 @@
 name: Stack
 on:
   pull_request:
+  merge_group:
   push:
     branches:
       - main
 permissions:
   contents: read
+# A newer push to a pull request cancels its older run. Runs on main and in
+# a merge queue are grouped per commit, so none waits behind or cancels
+# another and every commit on main gets a full result.
 concurrency:
-  group: stack-${{ github.ref }}
+  group: stack-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   compose:
