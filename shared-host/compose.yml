@@ -1,0 +1,68 @@
+# Production's stack on the shared host, which also serves other sites from
+# its own Caddy (~/web/Caddyfile there). It runs ../docker-compose.yml with
+# this file layered over it: the shared host's .env sets
+# COMPOSE_FILE=docker-compose.yml:shared-host/compose.yml, so deploy.sh and
+# `docker compose` read both. The production server doesn't read it.
+#
+# What it changes for a host it shares:
+# - The proxy publishes no port. The host's Caddy owns ports 80 and 443 and
+#   forwards api.madgrades.com and www.madgrades.com to it over the host's
+#   web_default network (Caddyfile here), only for Cloudflare's peers.
+# - MariaDB and Elasticsearch are pinned by digest, at the ones production
+#   runs, and the host's watchtower leaves every container alone, so only a
+#   commit here changes an image.
+# - Memory limits, so a runaway can't take the other sites down. At a limit
+#   the kernel drops the container's page cache first; Elasticsearch's heap
+#   stays at the 512 MB ../docker-compose.yml sets.
+# - restart: unless-stopped, since deploy.sh starts nothing after a reboot
+#   when the commit is unchanged.
+x-shared-host: &shared-host
+  restart: unless-stopped
+  labels:
+    com.centurylinklabs.watchtower.enable: "false"
+
+services:
+  proxy:
+    <<: *shared-host
+    ports: !reset []
+    networks:
+      default:
+      web:
+        aliases:
+          - madgrades-prod-proxy
+    # About 40 MB in use.
+    mem_limit: 128m
+  api-v2:
+    <<: *shared-host
+    # About 50 MB of its own; the rest is room to cache its SQLite files.
+    mem_limit: 768m
+  api:
+    <<: *shared-host
+    # Puma uses about 240 MB.
+    mem_limit: 640m
+  migrate:
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    mem_limit: 640m
+  seed:
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    mem_limit: 1g
+  fetch-seed-data:
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+  database:
+    <<: *shared-host
+    image: mariadb:10.0@sha256:6d782a4be2f66ff527e0243fed2bdc704fd827b8a39503db6e5ed613f0eb0145
+    # About 470 MB in use on the production server.
+    mem_limit: 768m
+  elasticsearch:
+    <<: *shared-host
+    image: elasticsearch:8.11.0@sha256:2cadca6c21de5802b085f25532bba11cb893589b64ca8c94d62ac69eec923fad
+    # The 512 MB heap plus about 400 MB off the heap.
+    mem_limit: 1280m
+
+networks:
+  web:
+    external: true
+    name: web_default
