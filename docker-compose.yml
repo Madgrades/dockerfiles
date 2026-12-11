@@ -58,6 +58,12 @@ services:
       - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
       - '${PORT}:80'
+    # Keep a Cloudflare connection's congestion window across idle gaps.
+    # By default Linux shrinks it back to about 14 KB after one idle round
+    # trip, so each page on a reused connection would start slow again at
+    # about 70 ms per round trip.
+    sysctls:
+      net.ipv4.tcp_slow_start_after_idle: 0
     depends_on:
       - api-v2
   # The new madgrades.com (Madgrades/madgrades.com v2/), served as a public
