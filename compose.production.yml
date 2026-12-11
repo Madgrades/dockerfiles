@@ -8,3 +8,11 @@ services:
   # Runs only once production's COMPOSE_PROFILES has site.
   site:
     image: ghcr.io/madgrades/site-v2:sha-de6aef246bb29003b019e55c0c0bc11876451bf1@sha256:e15475d08a899d3a936c9e4da4466241f78e7f81f260cfebd673f668328f8bd5
+  # The v2 rollout on madgrades.com: the share of visitors who get the new
+  # variant (0 to 100), and ROLLOUT_FORCE: classic to send everyone to the
+  # classic one. madgrades.com's docs/DEPLOYMENT.md has the ramp and its
+  # gates. Runs once production's COMPOSE_PROFILES has split.
+  split:
+    environment:
+      ROLLOUT_NEW_PERCENT: "0"
+      ROLLOUT_FORCE: ""

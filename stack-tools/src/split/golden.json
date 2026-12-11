@@ -1,0 +1,62 @@
+[
+  {
+    "experiment": "v2_rollout",
+    "salt": "2026-12",
+    "visitor": "0123456789abcdef0123456789abcdef",
+    "bucket": 3689
+  },
+  {
+    "experiment": "v2_rollout",
+    "salt": "2026-12",
+    "visitor": "ffffffffffffffffffffffffffffffff",
+    "bucket": 6004
+  },
+  {
+    "experiment": "v2_rollout",
+    "salt": "2026-12",
+    "visitor": "00000000000000000000000000000000",
+    "bucket": 801
+  },
+  {
+    "experiment": "v2_rollout",
+    "salt": "2026-12",
+    "visitor": "9f86d081884c7d659a2feaa0c55ad015",
+    "bucket": 430
+  },
+  {
+    "experiment": "v2_rollout",
+    "salt": "s1",
+    "visitor": "0123456789abcdef0123456789abcdef",
+    "bucket": 522
+  },
+  {
+    "experiment": "v2_rollout",
+    "salt": "s2",
+    "visitor": "0123456789abcdef0123456789abcdef",
+    "bucket": 7967
+  },
+  {
+    "experiment": "search_layout",
+    "salt": "2026-12",
+    "visitor": "0123456789abcdef0123456789abcdef",
+    "bucket": 7888
+  },
+  {
+    "experiment": "v2_rollout",
+    "salt": "2026-12",
+    "visitor": "a3f1c2d4e5b6978812345678deadbeef",
+    "bucket": 2673
+  },
+  {
+    "experiment": "v2_rollout",
+    "salt": "2026-12",
+    "visitor": "5d41402abc4b2a76b9719d911017c592",
+    "bucket": 6073
+  },
+  {
+    "experiment": "v2_rollout",
+    "salt": "2026-12",
+    "visitor": "7c6a180b36896a0a8c02787eeafb0e4c",
+    "bucket": 1168
+  }
+]

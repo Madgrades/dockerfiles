@@ -1,0 +1,9 @@
+# A stand-in for one variant: answers with its name and the path, and the
+# Cache-Control the real one sends, so the split's tests can tell them apart.
+{
+	admin off
+}
+:{$STUB_PORT} {
+	header Cache-Control "{$STUB_CACHE_CONTROL}"
+	respond "{$STUB_NAME} {path}"
+}

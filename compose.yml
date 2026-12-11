@@ -9,6 +9,8 @@
 #   /v1 to. Its one-off jobs (seed data, migrations, seed) are in the v1-jobs
 #   profile, which the deployer runs when they are needed.
 # - site: site-v2, the website.
+# - split: the v2 rollout's decider, which picks classic (v1) or new (v2) for
+#   each request to MADGRADES_SPLIT_HOST (caddy/Caddyfile).
 # - tune-routes: the route tuner, which raises the host's initial TCP window.
 #
 # Run it from the checkout: `docker compose up -d`. The deployer then keeps
@@ -58,6 +60,8 @@ services:
       # A host name left empty gets a name that can never match a request.
       MADGRADES_API_HOST: ${MADGRADES_API_HOST:-api.invalid}
       MADGRADES_SITE_HOST: ${MADGRADES_SITE_HOST:-site.invalid}
+      MADGRADES_SPLIT_HOST: ${MADGRADES_SPLIT_HOST:-split.invalid}
+      MADGRADES_V1_ORIGIN: ${MADGRADES_V1_ORIGIN:-http://v1.invalid}
       MADGRADES_REDIRECT_HOST: ${MADGRADES_REDIRECT_HOST:-redirect.invalid}
       MADGRADES_REDIRECT_TO: ${MADGRADES_REDIRECT_TO:-https://redirect.invalid}
       MADGRADES_EDGE_PEERS: ${MADGRADES_EDGE_PEERS:?set in .env}
@@ -114,7 +118,8 @@ services:
     # Its image is pinned per environment, in compose.<environment>.yml.
     environment:
       API_URL: http://api-v2:8080
-      SITE_ORIGIN: https://${MADGRADES_SITE_HOST:-site.invalid}
+      # The site's own host, or the one it shares with v1 during the rollout.
+      SITE_ORIGIN: https://${MADGRADES_SITE_HOST:-${MADGRADES_SPLIT_HOST:-site.invalid}}
       SITE_KEY: ${SITE_KEY:-}
       TRUSTED_PROXY: "true"
       UPTIME_ROBOT_API_KEY: ${UPTIME_ROBOT_API_KEY:-}
@@ -129,6 +134,28 @@ services:
     stop_grace_period: 30s
     cpus: ${SITE_CPUS:-1}
     mem_limit: ${SITE_MEM_LIMIT:-512m}
+
+  # The v2 rollout's decider (stack-tools/src/split.rs): Caddy asks it which
+  # variant each request to MADGRADES_SPLIT_HOST gets. Its settings are
+  # pinned per environment in compose.<environment>.yml, so changing the
+  # share is a merge, rolled out by the deployer without dropping a request.
+  split:
+    <<: *service
+    profiles: [split]
+    image: ghcr.io/madgrades/stack-tools:sha-5199146b73a04875b7480f797deab3c7349adcfc@sha256:fb5f3aa6b35236ee0917156a58be5920194f2c7c53a431161955df340eb89042
+    command: split
+    environment:
+      ROLLOUT_NEW_PERCENT: "0"
+      ROLLOUT_FORCE: ""
+      # Mixed into each visitor's bucket; changing it reshuffles everyone.
+      ROLLOUT_SALT: v2_rollout-2026-12
+    healthcheck:
+      test: wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    mem_limit: 32m
 
   # Deploys each new commit of the checkout (stack-tools/). It pulls every
   # MADGRADES_DEPLOY_INTERVAL seconds and, on a new commit, pulls the pinned

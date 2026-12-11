@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Per-variant tables for the v2 rollout, from Caddy's split access log.
+
+Reads the JSON lines Caddy writes for MADGRADES_SPLIT_HOST (caddy/Caddyfile,
+`log split`) and prints, for classic and new: requests, the 5xx and 404
+rates, the upstream's p50, p75 and p95 time, requests per visitor, and a
+sample ratio mismatch check on bucketed visitors against the share they were
+assigned at. The log stays on the host; run this there:
+
+    docker compose exec -T caddy sh -c 'cat /data/logs/split*.log' \\
+      | scripts/rollout/report --since 2026-12-20T00:00 --new-percent 1
+
+Standard library only. Times are UTC.
+"""
+
+import argparse
+import datetime
+import json
+import math
+import sys
+from collections import defaultdict
+
+VARIANTS = ("classic", "new")
+
+
+def parse_time(text: str) -> float:
+    moment = datetime.datetime.fromisoformat(text)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=datetime.timezone.utc)
+    return moment.timestamp()
+
+
+def percentile(sorted_values: list[float], share: float) -> float | None:
+    """Nearest-rank percentile of an already sorted list."""
+    if not sorted_values:
+        return None
+    rank = max(1, math.ceil(share * len(sorted_values)))
+    return sorted_values[rank - 1]
+
+
+def srm(counts: dict[str, int], new_share: float) -> tuple[float, float] | None:
+    """Chi-square statistic and p-value (1 degree of freedom) of the
+    bucketed visitors' split against the assigned share."""
+    total = counts["classic"] + counts["new"]
+    if total == 0 or new_share <= 0 or new_share >= 1:
+        return None
+    expected = {"classic": total * (1 - new_share), "new": total * new_share}
+    chi2 = sum((counts[v] - expected[v]) ** 2 / expected[v] for v in VARIANTS)
+    return chi2, math.erfc(math.sqrt(chi2 / 2))
+
+
+def summarize(lines, since: float | None, until: float | None):
+    stats = {
+        v: {"requests": 0, "5xx": 0, "404": 0, "upstream": [], "visitors": set()}
+        for v in VARIANTS
+    }
+    bucketed = {v: set() for v in VARIANTS}
+    reasons = defaultdict(int)
+    # ?variant= choices, answered with a redirect before any variant.
+    choices = {v: 0 for v in VARIANTS}
+    skipped = 0
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            skipped += 1
+            continue
+        ts = entry.get("ts")
+        if isinstance(ts, (int, float)) and (since is None or ts >= since) and (until is None or ts < until):
+            uri = entry.get("request", {}).get("uri", "")
+            if entry.get("status") == 302:
+                for v in VARIANTS:
+                    if f"variant={v}" in uri:
+                        choices[v] += 1
+        variant = entry.get("variant")
+        if variant not in VARIANTS or not isinstance(ts, (int, float)):
+            skipped += 1
+            continue
+        if (since is not None and ts < since) or (until is not None and ts >= until):
+            continue
+        row = stats[variant]
+        row["requests"] += 1
+        status = entry.get("status", 0)
+        if 500 <= status < 600:
+            row["5xx"] += 1
+        if status == 404:
+            row["404"] += 1
+        upstream = entry.get("upstream_ms")
+        if isinstance(upstream, (int, float)):
+            row["upstream"].append(float(upstream))
+        visitor = entry.get("visitor") or ""
+        if visitor:
+            row["visitors"].add(visitor)
+        reason = entry.get("reason") or "path"
+        reasons[(variant, reason)] += 1
+        if reason == "bucket" and visitor:
+            bucketed[variant].add(visitor)
+    return stats, bucketed, reasons, choices, skipped
+
+
+def pct(part: int, whole: int) -> str:
+    return f"{100 * part / whole:.2f}% ({part})" if whole else "n/a"
+
+
+def ms(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.0f} ms"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("log", nargs="*", help="log files; standard input if none")
+    parser.add_argument("--since", help="ISO time, UTC unless it says otherwise")
+    parser.add_argument("--until", help="ISO time, UTC unless it says otherwise")
+    parser.add_argument(
+        "--new-percent",
+        type=float,
+        required=True,
+        help="ROLLOUT_NEW_PERCENT over the range, for the mismatch check",
+    )
+    args = parser.parse_args()
+    since = parse_time(args.since) if args.since else None
+    until = parse_time(args.until) if args.until else None
+
+    def lines():
+        if not args.log:
+            yield from sys.stdin
+        for path in args.log:
+            with open(path, encoding="utf-8") as file:
+                yield from file
+
+    stats, bucketed, reasons, choices, skipped = summarize(lines(), since, until)
+    print(f"{'':24}{'classic':>22}{'new':>22}")
+
+    def row(label, cell):
+        print(f"{label:24}" + "".join(f"{cell(stats[v]):>22}" for v in VARIANTS))
+
+    total = sum(s["requests"] for s in stats.values())
+    row("requests", lambda s: pct(s["requests"], total))
+    row("5xx rate", lambda s: pct(s["5xx"], s["requests"]))
+    row("404 rate", lambda s: pct(s["404"], s["requests"]))
+    for share in (0.5, 0.75, 0.95):
+        row(
+            f"upstream p{int(share * 100)}",
+            lambda s, share=share: ms(percentile(sorted(s["upstream"]), share)),
+        )
+    row("visitors", lambda s: str(len(s["visitors"])))
+    row(
+        "requests per visitor",
+        lambda s: f"{s['requests'] / len(s['visitors']):.1f}" if s["visitors"] else "n/a",
+    )
+    print()
+    print("why each request got its variant:")
+    for (variant, reason), count in sorted(reasons.items()):
+        print(f"  {variant:8} {reason:12} {pct(count, total)}")
+    print()
+    new_visitors = len(stats["new"]["visitors"])
+    print(
+        f"opt-outs (?variant=classic): {choices['classic']}, "
+        f"{pct(choices['classic'], new_visitors).split(' ')[0]} of the new variant's visitors"
+    )
+    print(f"opt-ins (?variant=new): {choices['new']}")
+    print()
+    counts = {v: len(bucketed[v]) for v in VARIANTS}
+    result = srm(counts, args.new_percent / 100)
+    if result is None:
+        print("sample ratio: needs bucketed visitors and a share between 0 and 100")
+    else:
+        chi2, p = result
+        seen = counts["new"] / (counts["new"] + counts["classic"])
+        verdict = "MISMATCH: stop and investigate" if p < 0.001 else "ok"
+        print(
+            f"sample ratio: new {100 * seen:.2f}% of {counts['new'] + counts['classic']} "
+            f"bucketed visitors, assigned {args.new_percent:g}%; "
+            f"chi-square {chi2:.2f}, p {p:.4f}: {verdict}"
+        )
+    if skipped:
+        print(f"skipped {skipped} lines without a variant")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

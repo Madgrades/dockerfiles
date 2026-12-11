@@ -38,6 +38,7 @@ docker compose up -d
 | `api-v2` | always | The v2 API, with `api-v2/public.textproto` (public API, sign-in, `/v1` forwarded to `api`) or `api-v2/internal.textproto` (only the site calls it). |
 | `deployer` | always | Deploys each new commit of the checkout (below). |
 | `site` | `site` | site-v2, calling api-v2. |
+| `split` | `split` | During the v2 rollout: decides for Caddy whether each request to `MADGRADES_SPLIT_HOST` gets classic (v1, from `MADGRADES_V1_ORIGIN`) or new (the site). Its settings, `ROLLOUT_NEW_PERCENT` and `ROLLOUT_FORCE`, are pinned in `compose.production.yml`. |
 | `api`, `database`, `elasticsearch` | `v1` | The Rails v1 API and its databases. |
 | `fetch-seed-data`, `migrate`, `seed` | `v1-jobs` | v1's one-off jobs, which the deployer runs. |
 | `tune-routes` | `tune-routes` | Raises the host's initial TCP window to `MADGRADES_INITCWND` packets on its default IPv4 and IPv6 routes, every few minutes (host network, `NET_ADMIN`). |
@@ -66,6 +67,7 @@ The files:
 | `COMPOSE_PROFILES` | Which of `v1`, `site`, `tune-routes` run. |
 | `MADGRADES_API_HOST`, `MADGRADES_SITE_HOST` | The public host names Caddy serves api-v2 and the site at; empty for none. |
 | `MADGRADES_REDIRECT_HOST`, `MADGRADES_REDIRECT_TO` | A host name redirected elsewhere, such as www to the apex. |
+| `MADGRADES_SPLIT_HOST`, `MADGRADES_V1_ORIGIN` | During the v2 rollout (`split` profile): the host split between v1 and the site, and where v1's static build is served from. |
 | `MADGRADES_SITE_NOINDEX` | `true` asks search engines not to index the site. |
 | `MADGRADES_EDGE_PEERS` | The CDN's ranges; every other peer gets 403. `0.0.0.0/0 ::/0` turns the check off. |
 | `MADGRADES_VISITOR_IP_HEADER` | The CDN's header with the visitor's address. |
@@ -125,5 +127,10 @@ state: an unchanged service is left alone.
   `SNOWFALL_DEFAULT_ON=true` (or `false`) in `.env` without printing it,
   then `docker compose exec deployer madgrades-stack rollout --force site`.
 - Reseed v1: `docker compose exec deployer madgrades-stack reseed`.
+- The v2 rollout's numbers per variant (errors, 404s, upstream time,
+  requests per visitor, opt-outs, sample ratio), from Caddy's split access
+  log, which stays on the host: `docker compose exec -T caddy sh -c 'cat
+  /data/logs/split*.log' | scripts/rollout/report --since 2026-12-20T00:00
+  --new-percent 1`. `caddy/test/split_test.py` tests the split end to end.
 - Don't change an image by hand: the deployer goes back to the pin. Pin it
   instead.
