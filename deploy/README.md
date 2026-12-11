@@ -24,24 +24,20 @@ key, no secrets, no workflow that reaches it.
   the server first, then start `madgrades-deploy.service`.
 - Here `deploy.sh` still replaces api-v2 by recreating it, so the public
   API refuses connections for the second or two the new container takes to
-  start. Staging rolls instead (`rollout.sh`, staging/README.md), and
+  start. Beta rolls instead (`rollout.sh`, beta/README.md), and
   api-v2 will too here once `rollout.sh` is checked against this server's
   older Docker Compose (Madgrades/dockerfiles#36).
 - Course data for v2 doesn't need a deploy: v2 checks course-db's releases
   hourly and swaps new data in itself.
 - Rolling back is reverting the PR on `main`.
-- Staging, staging.madgrades.com, runs on its own host from `staging/`, at
-  the api-v2 and site-v2 digests `staging/images.env` pins, and deploys
-  itself the same way ([staging/README.md](../staging/README.md)). Its pins
-  are its own, so a new api-v2 or site-v2 goes to staging first: change
-  `staging/images.env`, then promote it here by copying that digest to the
+- The public beta, beta.madgrades.com, runs on a separate host from `beta/`,
+  at the api-v2 and site-v2 digests `beta/images.env` pins, and deploys
+  itself the same way ([beta/README.md](../beta/README.md)). Its pins are
+  its own, so a new api-v2 or site-v2 goes to beta first: change
+  `beta/images.env`, then promote it here by copying that digest to the
   image's pin in `docker-compose.yml`. Production never reads
-  `staging/images.env`.
-- The public beta, beta.madgrades.com, runs beside staging on the staging
-  host from `beta/`, at its own pins in `beta/images.env`
-  ([beta/README.md](../beta/README.md)). It can move to a dedicated host
-  of its own, which `bootstrap-host.sh` prepares
-  ([host/README.md](../host/README.md)).
+  `beta/images.env`. Beta can move to a dedicated host of its own, which
+  `bootstrap-host.sh` prepares ([host/README.md](../host/README.md)).
 
 ## Installing on the server
 

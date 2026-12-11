@@ -13,7 +13,7 @@
 # Usage: rollout.sh [--force] SERVICE
 #
 # It runs `docker compose` in the current directory, or the command in
-# $COMPOSE, such as staging's `./compose`. It does nothing when the running
+# $COMPOSE, such as beta's `./compose`. It does nothing when the running
 # container already has the service's current config, unless --force. When
 # the new container isn't healthy within $ROLLOUT_TIMEOUT seconds (default
 # 300), it removes it, the old one keeps serving, and it exits 1. An image

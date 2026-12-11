@@ -1,6 +1,6 @@
 # Sizes beta/compose.yml for a dedicated host with 1 vCPU and 1 GB of RAM
 # (README.md). beta/.env names it in COMPOSE_FILE there, so ./compose and
-# deploy.sh read it after compose.yml; the shared staging host doesn't.
+# deploy.sh read it after compose.yml; the shared host doesn't.
 #
 # A container's memory limit counts the page cache its files fill, and at
 # the limit the kernel drops cache rather than killing anything. So
