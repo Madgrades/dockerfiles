@@ -70,7 +70,7 @@ services:
   # beta on beta.madgrades.com until it replaces v1. It renders pages on the
   # server from production's api-v2.
   site:
-    image: ghcr.io/madgrades/site-v2:latest@sha256:034e9caeb3dd93d8c8a9322bfc5ced50da2f5213a2a58b7704850d953a371d61
+    image: ghcr.io/madgrades/site-v2:latest@sha256:49e70889417aaaad7755333a00df6e23b9ed484dc6a38d0bf17dc4059e8d4188
     environment:
       # api-v2 answers only for its own host, so the site calls it by that
       # name, which the alias below points at api-v2 inside the stack.
