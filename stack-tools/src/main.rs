@@ -5,18 +5,25 @@
 //! default routes. Both drive the `docker` and `ip` commands, so the image
 //! needs nothing else installed on the host.
 
+mod alert;
 mod checkout;
 mod compose;
 mod deploy;
+mod env_schema;
 mod rollout;
 mod routes;
+mod smoke;
 mod split;
 
 use std::{path::PathBuf, process::ExitCode, time::Duration};
 
 use clap::{Parser, Subcommand};
 
-use crate::{checkout::Checkout, compose::Compose};
+use crate::{
+    checkout::Checkout,
+    compose::Compose,
+    env_schema::{Environment, Scope},
+};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -41,6 +48,30 @@ enum Command {
         /// Deploy the current commit once, without pulling, and exit.
         #[arg(long)]
         once: bool,
+        /// Where the stack runs, pinned in compose.<environment>.yml. Beta
+        /// and production need every feature variable in .env and get a
+        /// smoke check after each deploy.
+        #[arg(long, value_enum, env = "MADGRADES_ENV", default_value = "dev")]
+        environment: Environment,
+        /// Where to POST a message when a deploy fails, such as an ntfy.sh
+        /// topic; the log only without it.
+        #[arg(long, env = "MADGRADES_ALERT_URL")]
+        alert_url: Option<String>,
+    },
+    /// Check a .env against env-schema.txt, as every deploy does first:
+    /// every required (and in beta and production, feature) variable its
+    /// profiles need is set, and every variable in it is listed. Prints
+    /// names only, never values.
+    CheckEnv {
+        #[arg(long, default_value = ".env")]
+        env_file: PathBuf,
+        #[arg(long, default_value = "env-schema.txt")]
+        schema: PathBuf,
+        #[arg(long, value_enum, env = "MADGRADES_ENV", default_value = "dev")]
+        environment: Environment,
+        /// Only check that every name is listed, as for .env.example.
+        #[arg(long)]
+        names_only: bool,
     },
     /// Replace one service's container without dropping a request.
     Rollout {
@@ -106,6 +137,8 @@ fn run(command: Command) -> anyhow::Result<()> {
             interval,
             rollout_timeout,
             once,
+            environment,
+            alert_url,
         } => {
             let dir = current_dir()?;
             let compose = Compose::new(dir.clone());
@@ -113,6 +146,8 @@ fn run(command: Command) -> anyhow::Result<()> {
             let settings = deploy::Settings {
                 interval: Duration::from_secs(interval),
                 rollout_timeout: Duration::from_secs(rollout_timeout),
+                environment,
+                alert_url,
             };
             if once {
                 deploy::once(&compose, &checkout, &settings)
@@ -127,6 +162,21 @@ fn run(command: Command) -> anyhow::Result<()> {
         } => {
             let compose = Compose::new(current_dir()?);
             rollout::roll(&compose, &service, force, Duration::from_secs(timeout)).map(drop)
+        }
+        Command::CheckEnv {
+            env_file,
+            schema,
+            environment,
+            names_only,
+        } => {
+            let scope = if names_only {
+                Scope::Names
+            } else {
+                Scope::Everything
+            };
+            env_schema::check_files(&schema, &env_file, environment, scope)?;
+            eprintln!("{} meets {}", env_file.display(), schema.display());
+            Ok(())
         }
         Command::Reseed => deploy::reseed(&Compose::new(current_dir()?)),
         Command::ReplaceDeployer => deploy::replace_deployer(&Compose::new(current_dir()?)),

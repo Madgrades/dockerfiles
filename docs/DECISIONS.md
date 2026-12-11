@@ -57,3 +57,28 @@ variant and any cookie to set, and Caddy proxies to that variant.
 - `split/golden.json` pins the hash with vectors computed independently
   (Python's hashlib), so a later implementation in api-v2 can prove it
   assigns the same buckets.
+
+## A deploy checks .env against one list of variables (2026-12)
+
+Production's site ran for hours without its uptime key, which beta had: the
+site starts without it and only shows an Unknown badge (madgrades.com#670).
+So `env-schema.txt` lists every variable `.env` may define as required,
+feature (required on beta and production, which `MADGRADES_ENV`, pinned in
+`compose.<environment>.yml`, says) or optional, with the profile, layer or
+value it depends on, and the deployer checks `.env` against it before it
+changes anything.
+
+- One list for both environments, instead of comparing the two `.env`s:
+  they live on different hosts and neither deployer sees the other. An
+  unlisted variable fails, so a key added to one host's `.env` must be
+  listed, and listing it as required or feature makes the other host need
+  it. The allowed differences are what the list says: optional entries and
+  conditions such as `profile:v1`.
+- Compose's own `${VAR:?}` can't do this: it fails a variable for every
+  profile, used or not, and knows nothing of environments.
+- After a beta or production deploy the deployer reads the site's
+  `/readyz` and home page, so a setting that is present but wrong (an
+  expired key) fails loudly too.
+- Alerts are a POST to `MADGRADES_ALERT_URL` with curl, added to the image
+  for that: a webhook works with any notifier, and the image had no HTTP
+  client for HTTPS.

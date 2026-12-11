@@ -55,6 +55,9 @@ The files:
 - `caddy/Caddyfile`, `api-v2/*.textproto`: their config, filled from `.env`.
 - `stack-tools/`: the deployer and the route tuner, one small Rust binary
   in the `ghcr.io/madgrades/stack-tools` image.
+- `env-schema.txt`: every variable `.env` may define, whether it is
+  required, a feature (required on beta and production) or optional, and
+  when it applies. Every deploy checks `.env` against it.
 
 ## Variables
 
@@ -76,10 +79,11 @@ The files:
 | `MADGRADES_API_V2_CONFIG` | `public` or `internal`. |
 | `MADGRADES_GITHUB_CLIENT_SECRET`, `MADGRADES_COOKIE_KEY`, `MADGRADES_GITHUB_TOKEN` | api-v2's secrets, with `public` only. |
 | `MADGRADES_CHECK_KEY` | Optional: the key our automated checks send through the site, so api-v2 counts their calls apart from visitors' (api.madgrades.com#269). Set on beta. |
-| `SITE_KEY`, `UPTIME_ROBOT_API_KEY` | The site's key in its api-v2, and the optional status badge key. |
+| `SITE_KEY`, `UPTIME_ROBOT_API_KEY` | The site's key in its api-v2, and the status badge key (a feature: required on beta and production). |
 | `SNOWFALL_DEFAULT_ON` | `true` starts the site's winter snow on for visitors who haven't chosen; off by default. |
 | `SECRET_KEY_BASE`, `GITHUB_KEY`, `GITHUB_SECRET`, `MYSQL_*` | v1's secrets. |
 | `MADGRADES_DEPLOY_INTERVAL`, `MADGRADES_ROLLOUT_TIMEOUT` | How often the deployer pulls, and how long a new container gets to turn healthy. |
+| `MADGRADES_ALERT_URL` | Optional: where the deployer POSTs a message when a deploy fails, such as an ntfy.sh topic. |
 | `*_CPUS`, `*_MEM_LIMIT` | Each service's CPU and memory caps. |
 
 ## Deploying
@@ -93,19 +97,32 @@ GitHub needs no access to any host.
   `compose.production.yml`. Dependabot opens PRs for the other images.
 - **Roll back:** revert that change on `main`.
 
+`MADGRADES_ENV` (`beta` or `production`) is pinned for the site and the
+deployer in `compose.<environment>.yml`, not in `.env`, so no host can leave
+it out.
+
 On a new commit the deployer:
 
-1. pulls the pinned images, so a missing one fails before anything changes;
-2. starts MariaDB and Elasticsearch and waits until they are healthy;
-3. with v1, fetches the seed data when its image changed, runs the
+1. checks `.env` against `env-schema.txt`: every required variable its
+   profiles need is set, and on beta and production every feature
+   variable too, and every variable in `.env` is listed there. A failure
+   names the variables (never values), changes nothing and alerts. Both
+   environments are held to the same list, so a key added to one `.env`
+   and not the other fails until it is listed for both or as optional;
+2. pulls the pinned images, so a missing one fails before anything changes;
+3. starts MariaDB and Elasticsearch and waits until they are healthy;
+4. with v1, fetches the seed data when its image changed, runs the
    migrations when v1's image or the seed data changed, and reseeds when the
    seed data changed;
-4. rolls `api`, `api-v2` and the site, in that order, without dropping a
+5. rolls `api`, `api-v2` and the site, in that order, without dropping a
    request, and the site again whenever api-v2 changed, since it caches API
    answers;
-5. recreates whatever else changed, such as Caddy's image, and removes the
+6. recreates whatever else changed, such as Caddy's image, and removes the
    containers of services the stack no longer has;
-6. replaces itself last, through a one-off container of its own service.
+7. on beta and production, reads the site's `/readyz` and home page and
+   fails, alerting, on anything missing or degraded, such as the uptime
+   badge reading Unknown; it tries again at the next interval;
+8. replaces itself last, through a one-off container of its own service.
 
 A rollout starts a second container beside the old one, waits until Docker
 reports it healthy (the image's `HEALTHCHECK`), then stops the old one,
@@ -121,6 +138,8 @@ state: an unchanged service is left alone.
 
 - State and logs: `docker compose ps`, `docker compose logs --tail 100 deployer`.
 - Deploy again now: `docker compose restart deployer`.
+- Check `.env` before a deploy (names only, never values):
+  `docker compose exec deployer madgrades-stack check-env`.
 - Replace a container without dropping requests, such as to clear the
   site's cache: `docker compose exec deployer madgrades-stack rollout --force site`.
 - Turn the site's winter snow on by default (or back off): set
