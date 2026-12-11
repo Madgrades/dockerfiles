@@ -1,0 +1,19 @@
+# For a host whose own reverse proxy owns the web ports: layered over
+# compose.yml (COMPOSE_FILE in .env), Caddy publishes no port and joins that
+# proxy's Docker network instead, where the proxy reaches it as
+# MADGRADES_EDGE_ALIAS on port 80. Set MADGRADES_FRONT_PROXIES to that
+# network's subnet, so Caddy reads the CDN's address from the
+# X-Forwarded-For the proxy sends.
+services:
+  caddy:
+    ports: !reset []
+    networks:
+      default:
+      edge:
+        aliases:
+          - ${MADGRADES_EDGE_ALIAS:-madgrades}
+
+networks:
+  edge:
+    external: true
+    name: ${MADGRADES_EDGE_NETWORK:?set to the reverse proxy's Docker network}

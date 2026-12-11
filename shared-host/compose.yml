@@ -1,21 +1,9 @@
-# Production's stack on the shared host, which also serves other sites from
-# its own Caddy (~/web/Caddyfile there). It runs ../docker-compose.yml with
-# this file layered over it: the shared host's .env sets
-# COMPOSE_FILE=docker-compose.yml:shared-host/compose.yml, so deploy.sh and
-# `docker compose` read both. The production server doesn't read it.
-#
-# What it changes for a host it shares:
-# - The proxy publishes no port. The host's Caddy owns ports 80 and 443 and
-#   forwards api.madgrades.com and www.madgrades.com to it over the host's
-#   web_default network (Caddyfile here), only for Cloudflare's peers.
-# - MariaDB and Elasticsearch are pinned by digest, at the ones production
-#   runs, and the host's watchtower leaves every container alone, so only a
-#   commit here changes an image.
-# - Memory limits, so a runaway can't take the other sites down. At a limit
-#   the kernel drops the container's page cache first; Elasticsearch's heap
-#   stays at the 512 MB ../docker-compose.yml sets.
-# - restart: unless-stopped, since deploy.sh starts nothing after a reboot
-#   when the commit is unchanged.
+# Legacy layout, kept only until every deployment runs compose.yml (README.md).
+# Layered over ../docker-compose.yml by COMPOSE_FILE in .env, for a host
+# whose own reverse proxy owns the web ports: the proxy publishes no port and
+# joins that proxy's web_default network, the databases are pinned by
+# digest, Watchtower leaves the containers alone, and each has a memory
+# limit.
 x-shared-host: &shared-host
   restart: unless-stopped
   labels:

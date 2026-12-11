@@ -1,0 +1,42 @@
+# proto-file: https://github.com/Madgrades/api.madgrades.com/blob/main/v2/proto/madgrades/config/v1/config.proto
+# proto-message: madgrades.config.v1.Config
+#
+# api-v2 serving the public API at api.madgrades.com, with sign-in and v1
+# behind it (MADGRADES_API_V2_CONFIG=public). Secrets never go here: api-v2
+# reads MADGRADES_GITHUB_CLIENT_SECRET, MADGRADES_COOKIE_KEY and
+# MADGRADES_GITHUB_TOKEN from the environment, which compose.yml fills from
+# .env.
+
+listen_address: "0.0.0.0:8080"
+base_uri: "https://api.madgrades.com"
+api_db_path: "/data/api.sqlite"
+
+backups {
+  dir: "/data/backups"
+  kept: 7
+}
+
+# The same GitHub OAuth app as v1, whose callback path v2 shares. A client ID
+# is public: GitHub's sign-in URL carries it.
+github_app {
+  client_id: "b989e6efaa5d026d1beb"
+}
+
+# Caddy sets X-Forwarded-For to the visitor's address from the CDN's header,
+# and only for peers that pass its check (caddy/Caddyfile). api-v2 publishes
+# no port, so only Caddy reaches it. Without that, a client could choose the
+# address its rate limit is counted for.
+trusted_proxy: true
+
+# The Rails api inside the stack (the v1 profile).
+v1_uri: "http://api:3000"
+
+# madgrades.com still serves v1, which knows courses by their legacy IDs and
+# has no instructor or subject pages, so MCP results link to v1's pages. Delete
+# this line when madgrades.com serves v2.
+site_links: SITE_LINKS_V1
+
+course_data {
+  dir: "/data"
+  update_interval { seconds: 3600 }
+}

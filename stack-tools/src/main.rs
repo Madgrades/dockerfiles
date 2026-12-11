@@ -1,0 +1,131 @@
+//! The tools the Madgrades stack runs in its own containers (compose.yml):
+//! the deployer, which deploys each new commit of the checkout it watches,
+//! and the route tuner, which keeps a larger initial TCP window on the host's
+//! default routes. Both drive the `docker` and `ip` commands, so the image
+//! needs nothing else installed on the host.
+
+mod checkout;
+mod compose;
+mod deploy;
+mod rollout;
+mod routes;
+
+use std::{path::PathBuf, process::ExitCode, time::Duration};
+
+use clap::{Parser, Subcommand};
+
+use crate::{checkout::Checkout, compose::Compose};
+
+#[derive(Parser)]
+#[command(version, about)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Pull the checkout every interval and deploy each new commit: run v1's
+    /// migrations and reseed when its data changed, roll the services that
+    /// can be rolled, recreate the rest. The current directory is the
+    /// checkout, mounted at the same path as on the host.
+    Deploy {
+        /// Seconds between pulls.
+        #[arg(long, env = "MADGRADES_DEPLOY_INTERVAL", default_value_t = 300)]
+        interval: u64,
+        /// Seconds a new container gets to turn healthy during a rollout.
+        #[arg(long, env = "MADGRADES_ROLLOUT_TIMEOUT", default_value_t = 300)]
+        rollout_timeout: u64,
+        /// Deploy the current commit once, without pulling, and exit.
+        #[arg(long)]
+        once: bool,
+    },
+    /// Replace one service's container without dropping a request.
+    Rollout {
+        /// Replace it even when its config is unchanged, such as to clear a
+        /// cache.
+        #[arg(long)]
+        force: bool,
+        /// Seconds the new container gets to turn healthy.
+        #[arg(long, env = "MADGRADES_ROLLOUT_TIMEOUT", default_value_t = 300)]
+        timeout: u64,
+        service: String,
+    },
+    /// Load v1's seed data into its databases again, even when unchanged.
+    Reseed,
+    /// Recreate the deployer service from its current config. The deployer
+    /// runs this in a one-off container of its own service, which outlives
+    /// the deployer it replaces.
+    ReplaceDeployer,
+    /// Keep the initial congestion and receive windows at WINDOW packets on
+    /// the default IPv4 and IPv6 routes, checking every interval, since a
+    /// DHCP renewal or router advert brings a route back without them.
+    TuneRoutes {
+        #[arg(long, env = "MADGRADES_INITCWND", default_value_t = 40)]
+        window: u32,
+        /// Seconds between checks.
+        #[arg(long, env = "MADGRADES_TUNE_ROUTES_INTERVAL", default_value_t = 300)]
+        interval: u64,
+        /// Check once and exit.
+        #[arg(long)]
+        once: bool,
+    },
+}
+
+fn main() -> ExitCode {
+    match run(Cli::parse().command) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(command: Command) -> anyhow::Result<()> {
+    match command {
+        Command::Deploy {
+            interval,
+            rollout_timeout,
+            once,
+        } => {
+            let dir = current_dir()?;
+            let compose = Compose::new(dir.clone());
+            let checkout = Checkout::open(dir)?;
+            let settings = deploy::Settings {
+                interval: Duration::from_secs(interval),
+                rollout_timeout: Duration::from_secs(rollout_timeout),
+            };
+            if once {
+                deploy::once(&compose, &checkout, &settings)
+            } else {
+                deploy::forever(&compose, &checkout, &settings)
+            }
+        }
+        Command::Rollout {
+            force,
+            timeout,
+            service,
+        } => {
+            let compose = Compose::new(current_dir()?);
+            rollout::roll(&compose, &service, force, Duration::from_secs(timeout)).map(drop)
+        }
+        Command::Reseed => deploy::reseed(&Compose::new(current_dir()?)),
+        Command::ReplaceDeployer => deploy::replace_deployer(&Compose::new(current_dir()?)),
+        Command::TuneRoutes {
+            window,
+            interval,
+            once,
+        } => {
+            if once {
+                routes::tune(window)
+            } else {
+                routes::tune_forever(window, Duration::from_secs(interval))
+            }
+        }
+    }
+}
+
+fn current_dir() -> anyhow::Result<PathBuf> {
+    Ok(std::env::current_dir()?)
+}

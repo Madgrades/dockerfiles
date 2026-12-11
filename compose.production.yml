@@ -1,0 +1,10 @@
+# Production's image pins, layered over compose.yml (COMPOSE_FILE in .env).
+# Deploying to production is merging a change to a pin here; the deployer
+# rolls it out within MADGRADES_DEPLOY_INTERVAL. Rolling back is reverting
+# that change.
+services:
+  api-v2:
+    image: ghcr.io/madgrades/api-v2:sha-f055aed073b67dc818100d63ca665d6c1c3af836@sha256:0b4b68fd56085cc1a7d60aef3f088ce3093f05f7e7a161523d80a902dee6ceda
+  # Runs only once production's COMPOSE_PROFILES has site.
+  site:
+    image: ghcr.io/madgrades/site-v2:sha-de6aef246bb29003b019e55c0c0bc11876451bf1@sha256:e15475d08a899d3a936c9e4da4466241f78e7f81f260cfebd673f668328f8bd5

@@ -1,7 +1,8 @@
-# Each merged update is deployed: the server pulls this repo and the images
-# it pins (deploy/README.md).
+# A merged update is a deploy: each deployment's deployer pulls main and
+# rolls out the images it pins (README.md).
 version: 2
 updates:
+  # compose.yml and compose.<environment>.yml.
   - package-ecosystem: docker-compose
     directory: /
     schedule:
@@ -12,8 +13,15 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: elasticsearch
         update-types: ["version-update:semver-major"]
-  # Caddy on a dedicated host (host/README.md).
-  - package-ecosystem: docker-compose
-    directory: /host
+  - package-ecosystem: docker
+    directory: /stack-tools
     schedule:
-      interval: daily
+      interval: weekly
+  - package-ecosystem: cargo
+    directory: /stack-tools
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

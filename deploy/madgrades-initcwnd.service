@@ -1,8 +1,0 @@
-[Unit]
-Description=Let new TCP connections send a whole page in the first round trip
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/sbin/madgrades-initcwnd

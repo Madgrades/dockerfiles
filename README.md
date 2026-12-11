@@ -1,66 +1,132 @@
 # dockerfiles
 
-Configurations for running the [Madgrades API](http://github.com/Madgrades/api.madgrades.com) along with all the required dependencies.
+The Docker Compose stack that runs [Madgrades](https://madgrades.com): the
+[v2 API](https://github.com/Madgrades/api.madgrades.com) (api-v2), the v2
+website (site-v2), the Rails v1 API with MariaDB and Elasticsearch, Caddy in
+front of them, and a deployer that keeps the stack at the commit `main` is
+at. Every deployment runs the same files; everything that differs between
+deployments is in its `.env`.
 
-## Prerequisites
+## Running it
 
-* Docker / Docker Compose
-* [Create a GitHub OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app) with the "Authorization callback URL" set to `http://localhost:8080/auth/github/callback`. 
+A host needs Docker with the Compose plugin, and nothing else:
 
-## Instructions
-
-1.
-   Create a new `.env` file based on the provided `.env.example`. The following steps and the GitHub callback URL above assume you leave the example defaults unchanged.
-
-1.
-   Run all the services using configuration provided from the env file you created.
-
-   ```bash
-   $ docker compose up --detach
-   ```
-
-   This initializes the databases, seeds them with data, and starts up the API.
-
-You can now access the API (`http://localhost:8080` if you left the default settings). Opionally, do not use `--detach` in order to attach to the server.
-
-You can also access the frontend (`http://localhost:3000` if you left the default settings). Note that for the first run you will need to access the API, login with your GitHub account and get a Madgrades API token, and restart the frontend with that token set in the environment variables:
-
-```bash
-$ docker compose down frontend
-$ docker compose up frontend --detach
+```sh
+git clone https://github.com/Madgrades/dockerfiles.git madgrades
+cd madgrades
+(umask 077 && cp .env.example .env)   # then fill in .env
+docker compose up -d
 ```
 
-## Notes
+Run `docker compose` from the checkout: the deployer mounts it at the same
+path it has on the host.
 
-### Re-seeding the databases
+With the `site` profile, the site needs a key in its api-v2. Make one
+straight into `.env`, never onto the screen, then start again:
 
-If new data is available, re-seed the database by updating the image in the Docker compose configuration and running the seed service. This service will terminate after the seeding is completed.
-
-```bash
-$ docker compose up seed
+```sh
+key=$(docker compose run --rm -T api-v2 site-key create --origin https://beta.madgrades.com 2>/dev/null)
+printf 'SITE_KEY=%s\n' "$key" >>.env; unset key
+docker compose up -d
 ```
 
-### Start the frontend and API without re-seeding
+## What runs
 
-Skip re-seeding the database by specifying the `frontend` and `api` services to start.
+| Service | Profile | What |
+| --- | --- | --- |
+| `caddy` | always | The front door. Serves the host names in `.env` over HTTP (TLS ends at the CDN in front), refuses peers outside `MADGRADES_EDGE_PEERS` with 403, and passes the visitor's address from `MADGRADES_VISITOR_IP_HEADER` on as `X-Forwarded-For`. Reloads `caddy/Caddyfile` by itself when it changes. |
+| `api-v2` | always | The v2 API, with `api-v2/public.textproto` (public API, sign-in, `/v1` forwarded to `api`) or `api-v2/internal.textproto` (only the site calls it). |
+| `deployer` | always | Deploys each new commit of the checkout (below). |
+| `site` | `site` | site-v2, calling api-v2. |
+| `api`, `database`, `elasticsearch` | `v1` | The Rails v1 API and its databases. |
+| `fetch-seed-data`, `migrate`, `seed` | `v1-jobs` | v1's one-off jobs, which the deployer runs. |
+| `tune-routes` | `tune-routes` | Raises the host's initial TCP window to `MADGRADES_INITCWND` packets on its default IPv4 and IPv6 routes, every few minutes (host network, `NET_ADMIN`). |
 
-```bash
-$ docker compose up frontend api --detach
-```
+The files:
 
-### Running multiple instances
+- `compose.yml`: the stack.
+- `compose.production.yml`, `compose.beta.yml`: each environment's api-v2
+  and site-v2 image pins, layered over it.
+- `compose.edge-network.yml`: for a host whose own reverse proxy owns the
+  web ports. Caddy publishes no port and joins that proxy's network as
+  `MADGRADES_EDGE_ALIAS`; point the proxy at it on port 80 and have it pass
+  `X-Forwarded-Proto` through.
+- `caddy/Caddyfile`, `api-v2/*.textproto`: their config, filled from `.env`.
+- `stack-tools/`: the deployer and the route tuner, one small Rust binary
+  in the `ghcr.io/madgrades/stack-tools` image.
 
-To run multiple instances, configure a new environment variables file, e.g. `.env.dev`, and specify it with your Docker compose commands:
+## Variables
 
-```bash
-docker compose --env-file=.env.dev up frontend api --detach
-```
+`.env.example` documents each one. The main ones:
+
+| Variable | What |
+| --- | --- |
+| `COMPOSE_PROJECT_NAME` | The project; containers and volumes are named after it. |
+| `COMPOSE_FILE` | `compose.yml:compose.<environment>.yml`, plus `:compose.edge-network.yml` behind another reverse proxy. |
+| `COMPOSE_PROFILES` | Which of `v1`, `site`, `tune-routes` run. |
+| `MADGRADES_API_HOST`, `MADGRADES_SITE_HOST` | The public host names Caddy serves api-v2 and the site at; empty for none. |
+| `MADGRADES_REDIRECT_HOST`, `MADGRADES_REDIRECT_TO` | A host name redirected elsewhere, such as www to the apex. |
+| `MADGRADES_SITE_NOINDEX` | `true` asks search engines not to index the site. |
+| `MADGRADES_EDGE_PEERS` | The CDN's ranges; every other peer gets 403. `0.0.0.0/0 ::/0` turns the check off. |
+| `MADGRADES_VISITOR_IP_HEADER` | The CDN's header with the visitor's address. |
+| `MADGRADES_HTTP_PORT` | The port Caddy publishes as the front door. |
+| `MADGRADES_EDGE_NETWORK`, `MADGRADES_EDGE_ALIAS`, `MADGRADES_FRONT_PROXIES` | Behind another reverse proxy: its network, Caddy's name there, and that network's subnet. |
+| `MADGRADES_API_V2_CONFIG` | `public` or `internal`. |
+| `MADGRADES_GITHUB_CLIENT_SECRET`, `MADGRADES_COOKIE_KEY`, `MADGRADES_GITHUB_TOKEN` | api-v2's secrets, with `public` only. |
+| `SITE_KEY`, `UPTIME_ROBOT_API_KEY` | The site's key in its api-v2, and the optional status badge key. |
+| `SECRET_KEY_BASE`, `GITHUB_KEY`, `GITHUB_SECRET`, `MYSQL_*` | v1's secrets. |
+| `MADGRADES_DEPLOY_INTERVAL`, `MADGRADES_ROLLOUT_TIMEOUT` | How often the deployer pulls, and how long a new container gets to turn healthy. |
+| `*_CPUS`, `*_MEM_LIMIT` | Each service's CPU and memory caps. |
 
 ## Deploying
 
-Production deploys itself from `main`: see [deploy/README.md](deploy/README.md).
-The public beta (beta.madgrades.com) runs on a separate host and deploys
-itself from `main` too, at its own api-v2 and site-v2 pins in
-`beta/images.env`: deploying to beta is changing a pin there, and promoting
-to production is copying it to `docker-compose.yml`. See
-[beta/README.md](beta/README.md).
+`main` is the deployed state: every image is pinned by digest, and each
+deployment's deployer pulls `main` every `MADGRADES_DEPLOY_INTERVAL` seconds.
+GitHub needs no access to any host.
+
+- **Deploy:** merge a change to a pin. A new api-v2 or site-v2 goes to
+  `compose.beta.yml` first; promoting it is copying the pin to
+  `compose.production.yml`. Dependabot opens PRs for the other images.
+- **Roll back:** revert that change on `main`.
+
+On a new commit the deployer:
+
+1. pulls the pinned images, so a missing one fails before anything changes;
+2. starts MariaDB and Elasticsearch and waits until they are healthy;
+3. with v1, fetches the seed data when its image changed, runs the
+   migrations when v1's image or the seed data changed, and reseeds when the
+   seed data changed;
+4. rolls `api`, `api-v2` and the site, in that order, without dropping a
+   request, and the site again whenever api-v2 changed, since it caches API
+   answers;
+5. recreates whatever else changed, such as Caddy's image, and removes the
+   containers of services the stack no longer has;
+6. replaces itself last, through a one-off container of its own service.
+
+A rollout starts a second container beside the old one, waits until Docker
+reports it healthy (the image's `HEALTHCHECK`), then stops the old one,
+which finishes its requests in flight within `stop_grace_period`. Caddy
+reaches the service by its Docker DNS name, which lists both while they
+overlap, and retries a failed request for up to 5 s. A new container that
+isn't healthy within `MADGRADES_ROLLOUT_TIMEOUT` is removed, the old one
+keeps serving, and the deploy is tried again at the next interval. Compose
+labels every container with the hash of its config, so the deployer keeps no
+state: an unchanged service is left alone.
+
+## Operating it
+
+- State and logs: `docker compose ps`, `docker compose logs --tail 100 deployer`.
+- Deploy again now: `docker compose restart deployer`.
+- Replace a container without dropping requests, such as to clear the
+  site's cache: `docker compose exec deployer madgrades-stack rollout --force site`.
+- Reseed v1: `docker compose exec deployer madgrades-stack reseed`.
+- Don't change an image by hand: the deployer goes back to the pin. Pin it
+  instead.
+
+## Legacy layout
+
+`docker-compose.yml`, `deploy.sh`, `proxy/`, `shared-host/` and
+`api-v2/config.textproto` are the previous layout, kept only until every
+deployment has moved to `compose.yml`. Don't use them for a new deployment.
+Until they go, a production api-v2 pin goes in both `compose.production.yml`
+and `docker-compose.yml`.

@@ -1,0 +1,119 @@
+//! The git checkout of this repo the deployer watches, mounted into its
+//! container at the same path as on the host.
+
+use std::{
+    os::unix::{fs::MetadataExt, process::CommandExt},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use anyhow::{Context, bail};
+
+use crate::compose;
+
+pub struct Checkout {
+    dir: PathBuf,
+    /// The user and group that own the checkout. git runs as them, so the
+    /// files a pull writes stay theirs and they can still run git there.
+    uid: u32,
+    gid: u32,
+}
+
+impl Checkout {
+    pub fn open(dir: PathBuf) -> anyhow::Result<Self> {
+        let meta = std::fs::metadata(dir.join(".git"))
+            .with_context(|| format!("{} isn't a git checkout", dir.display()))?;
+        Ok(Self {
+            uid: meta.uid(),
+            gid: meta.gid(),
+            dir,
+        })
+    }
+
+    /// Fails unless the checkout is mounted at the path it has on the host.
+    /// Compose, run from inside this container, resolves the stack's bind
+    /// mounts against the checkout's path, and the Docker daemon then looks
+    /// for them at that path on the host.
+    pub fn check_mounted(&self) -> anyhow::Result<()> {
+        let id = std::env::var("HOSTNAME").context("HOSTNAME isn't set")?;
+        let mounts = compose::docker([
+            "inspect",
+            "-f",
+            "{{range .Mounts}}{{.Source}}\t{{.Destination}}\n{{end}}",
+            &id,
+        ])
+        .context("the deployer couldn't inspect its own container")?;
+        if !mounted_at_same_path(&mounts, &self.dir) {
+            bail!(
+                "{} must be the checkout's path on the host too; run `docker compose up -d` from the checkout",
+                self.dir.display()
+            );
+        }
+        Ok(())
+    }
+
+    fn git(&self) -> Command {
+        let mut command = Command::new("git");
+        command
+            .current_dir(&self.dir)
+            .uid(self.uid)
+            .gid(self.gid)
+            // The owner's home isn't in the container; git needs one only
+            // for config it would read from there.
+            .env("HOME", "/tmp");
+        command
+    }
+
+    /// Fast-forwards the checkout to its upstream branch.
+    pub fn pull(&self) -> anyhow::Result<()> {
+        let status = self
+            .git()
+            .args(["pull", "--ff-only", "--quiet"])
+            .status()
+            .context("could not run git pull")?;
+        if !status.success() {
+            bail!("git pull failed: {status}");
+        }
+        Ok(())
+    }
+
+    /// The commit the checkout is at.
+    pub fn head(&self) -> anyhow::Result<String> {
+        let out = self
+            .git()
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .context("could not run git rev-parse")?;
+        if !out.status.success() {
+            bail!("git rev-parse HEAD failed: {}", out.status);
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    }
+}
+
+/// Whether `mounts`, lines of `SOURCE\tDESTINATION`, mount `dir` at itself.
+fn mounted_at_same_path(mounts: &str, dir: &Path) -> bool {
+    mounts.lines().any(|line| {
+        line.split_once('\t').is_some_and(|(source, destination)| {
+            Path::new(source) == dir && Path::new(destination) == dir
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_a_mount_at_the_same_path() {
+        let mounts = "/var/run/docker.sock\t/var/run/docker.sock\n/srv/madgrades\t/srv/madgrades\n";
+        assert!(mounted_at_same_path(mounts, Path::new("/srv/madgrades")));
+    }
+
+    #[test]
+    fn refuses_a_mount_at_another_path() {
+        let mounts = "/home/a/madgrades\t/srv/madgrades\n";
+        assert!(!mounted_at_same_path(mounts, Path::new("/srv/madgrades")));
+        assert!(!mounted_at_same_path("", Path::new("/srv/madgrades")));
+    }
+}

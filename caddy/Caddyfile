@@ -1,0 +1,80 @@
+# The stack's front door (compose.yml). It serves plain HTTP: TLS ends in
+# front of it, at the CDN. Each {$VARIABLE} comes from .env through
+# compose.yml; a host name left empty there never matches a request. Caddy
+# reloads this file by itself when it changes (--watch), without dropping a
+# request.
+{
+	admin off
+	servers {
+		# Behind another reverse proxy (compose.edge-network.yml), the
+		# peer is that proxy, and the CDN's address is the last entry it
+		# added to X-Forwarded-For. Empty when Caddy is the front door, so
+		# the CDN's address is the peer's.
+		trusted_proxies static {$MADGRADES_FRONT_PROXIES}
+		trusted_proxies_strict
+		client_ip_headers X-Forwarded-For
+	}
+}
+
+# Serves a request only from the CDN, whose ranges are MADGRADES_EDGE_PEERS,
+# or from inside this container, for checks. Only then is the visitor's
+# address header the CDN's, so only then is it passed on as the
+# X-Forwarded-For the services' rate limits count. Anyone else could choose
+# the address they are counted as, or skip the CDN's protections.
+#
+# A rollout runs two containers of a service for a moment, then stops the
+# old one (stack-tools/src/rollout.rs). lb_try_duration tries a request again
+# for up to 5 s, rather than answering 502, when its connection fails or,
+# for a GET, when the old container closes a keep-alive connection as it
+# stops.
+(from_edge) {
+	@edge client_ip {$MADGRADES_EDGE_PEERS}
+	@local remote_ip 127.0.0.0/8 ::1
+	handle @edge {
+		reverse_proxy {args[0]} {
+			header_up X-Forwarded-For {http.request.header.{$MADGRADES_VISITOR_IP_HEADER}}
+			# The scheme the visitor used, as the CDN reported it, so the
+			# services build https links.
+			header_up X-Forwarded-Proto {http.request.header.X-Forwarded-Proto}
+			lb_try_duration 5s
+			lb_try_interval 100ms
+		}
+	}
+	handle @local {
+		reverse_proxy {args[0]} {
+			lb_try_duration 5s
+			lb_try_interval 100ms
+		}
+	}
+	handle {
+		respond 403
+	}
+}
+
+# api-v2: the public API, sign-in, and /v1, which it forwards to v1.
+http://{$MADGRADES_API_HOST} {
+	import from_edge api-v2:8080
+}
+
+# The website.
+http://{$MADGRADES_SITE_HOST} {
+	# A non-production site asks search engines not to index it, so it
+	# doesn't compete with madgrades.com.
+	@noindex expression `{env.MADGRADES_SITE_NOINDEX} == "true"`
+	header @noindex X-Robots-Tag "noindex, nofollow"
+	# Compress here, so the CDN pulls about 130 KB of a course page instead
+	# of its 870 KB of raw HTML before it can answer.
+	encode zstd gzip
+	import from_edge site:8080
+}
+
+# A host name that redirects to another origin, keeping the path and query,
+# such as www to the apex domain.
+http://{$MADGRADES_REDIRECT_HOST} {
+	redir {$MADGRADES_REDIRECT_TO}{uri} permanent
+}
+
+# Any other host gets no answer from the stack.
+http:// {
+	respond 421
+}

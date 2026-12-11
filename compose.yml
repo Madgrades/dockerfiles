@@ -1,0 +1,250 @@
+# The Madgrades stack. Every deployment runs this file, with the image pins of
+# its environment layered over it (compose.production.yml or
+# compose.beta.yml) and, behind another reverse proxy, compose.edge-network.yml.
+# Everything that differs between deployments comes from .env
+# (.env.example documents each variable); COMPOSE_FILE there names the
+# layers and COMPOSE_PROFILES the optional services:
+#
+# - v1: the Rails v1 API, MariaDB and Elasticsearch, which api-v2 forwards
+#   /v1 to. Its one-off jobs (seed data, migrations, seed) are in the v1-jobs
+#   profile, which the deployer runs when they are needed.
+# - site: site-v2, the website.
+# - tune-routes: the route tuner, which raises the host's initial TCP window.
+#
+# Run it from the checkout: `docker compose up -d`. The deployer then keeps
+# it at the commit main is at (README.md).
+
+name: ${COMPOSE_PROJECT_NAME:?set in .env}
+
+x-service: &service
+  restart: unless-stopped
+  labels:
+    # Only a commit here changes an image, so a host's Watchtower, if it
+    # runs one, leaves these containers alone.
+    com.centurylinklabs.watchtower.enable: "false"
+
+x-api-v1: &api-v1
+  image: ghcr.io/madgrades/api.madgrades.com:latest@sha256:7bab2f94ed9611087af7ce584516ceab4f58eb44e9526bbdda1eace40999b913
+  labels:
+    com.centurylinklabs.watchtower.enable: "false"
+  environment:
+    GITHUB_KEY: ${GITHUB_KEY:-}
+    GITHUB_SECRET: ${GITHUB_SECRET:-}
+    SECRET_KEY_BASE: ${SECRET_KEY_BASE:-}
+    ELASTICSEARCH_URL: http://elasticsearch:9200
+    DATABASE_USERNAME: ${MYSQL_USER:-}
+    DATABASE_PASSWORD: ${MYSQL_PASSWORD:-}
+    DATABASE_NAME: ${MYSQL_DATABASE:-}
+    DATABASE_HOST: database
+    DATABASE_PORT: 3306
+    # Rails listens only inside the stack; api-v2 forwards /v1 to it.
+    PORT: 3000
+    RAILS_LOG_TO_STDOUT: "true"
+    RAILS_ENV: production
+  mem_limit: ${API_V1_MEM_LIMIT:-640m}
+
+services:
+  # The stack's front door. It serves the public host names in .env, refuses
+  # peers that aren't the CDN, and hands each service the visitor's address
+  # (caddy/Caddyfile). It reloads the Caddyfile by itself when a pull
+  # changes it.
+  caddy:
+    <<: *service
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    command: caddy run --config /etc/caddy/Caddyfile --adapter caddyfile --watch
+    ports:
+      - "${MADGRADES_HTTP_PORT:-80}:80"
+    environment:
+      # A host name left empty gets a name that can never match a request.
+      MADGRADES_API_HOST: ${MADGRADES_API_HOST:-api.invalid}
+      MADGRADES_SITE_HOST: ${MADGRADES_SITE_HOST:-site.invalid}
+      MADGRADES_REDIRECT_HOST: ${MADGRADES_REDIRECT_HOST:-redirect.invalid}
+      MADGRADES_REDIRECT_TO: ${MADGRADES_REDIRECT_TO:-https://redirect.invalid}
+      MADGRADES_EDGE_PEERS: ${MADGRADES_EDGE_PEERS:?set in .env}
+      MADGRADES_FRONT_PROXIES: ${MADGRADES_FRONT_PROXIES:-}
+      MADGRADES_VISITOR_IP_HEADER: ${MADGRADES_VISITOR_IP_HEADER:-CF-Connecting-IP}
+      MADGRADES_SITE_NOINDEX: ${MADGRADES_SITE_NOINDEX:-false}
+    volumes:
+      # The folder, not the file: a pull replaces the file, and a file mount
+      # would keep showing the old one.
+      - ./caddy:/etc/caddy:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    # Keep a CDN connection's congestion window across idle gaps. By default
+    # Linux shrinks it back to about 14 KB after one idle round trip.
+    sysctls:
+      net.ipv4.tcp_slow_start_after_idle: 0
+    mem_limit: ${CADDY_MEM_LIMIT:-128m}
+
+  # The v2 API. With the public config it serves api.madgrades.com, sign-in
+  # and /v1 (forwarded to the api service); with the internal one only the
+  # site calls it (api-v2/).
+  api-v2:
+    <<: *service
+    # Its image is pinned per environment, in compose.<environment>.yml.
+    environment:
+      MADGRADES_CONFIG: /etc/madgrades/config.textproto
+      # Passed only when set in .env: api-v2 refuses a GitHub secret
+      # without a GitHub app in its config.
+      MADGRADES_GITHUB_CLIENT_SECRET:
+      MADGRADES_COOKIE_KEY:
+      MADGRADES_GITHUB_TOKEN:
+    volumes:
+      # api.sqlite (accounts), its backups and the course data releases.
+      - api-v2-data:/data
+      - ./api-v2/${MADGRADES_API_V2_CONFIG:-public}.textproto:/etc/madgrades/config.textproto:ro
+    networks:
+      default:
+        aliases:
+          - ${MADGRADES_API_HOST:-api.invalid}
+    depends_on:
+      api:
+        condition: service_healthy
+        required: false
+    stop_grace_period: 30s
+    cpus: ${API_V2_CPUS:-1}
+    mem_limit: ${API_V2_MEM_LIMIT:-768m}
+
+  site:
+    <<: *service
+    profiles: [site]
+    # Its image is pinned per environment, in compose.<environment>.yml.
+    environment:
+      API_URL: http://api-v2:8080
+      SITE_ORIGIN: https://${MADGRADES_SITE_HOST:-site.invalid}
+      SITE_KEY: ${SITE_KEY:-}
+      TRUSTED_PROXY: "true"
+      UPTIME_ROBOT_API_KEY: ${UPTIME_ROBOT_API_KEY:-}
+      ANALYTICS: gtag
+      GA4_ID: ${GA4_ID:-G-B98Z7LLBL2}
+      WEB_VITALS_SAMPLE: "0.2"
+      ADSENSE_CLIENT: ca-pub-4989384835950777
+      ADSENSE_SEARCH_SLOT: "9736279986"
+    depends_on:
+      - api-v2
+    stop_grace_period: 30s
+    cpus: ${SITE_CPUS:-1}
+    mem_limit: ${SITE_MEM_LIMIT:-512m}
+
+  # Deploys each new commit of the checkout (stack-tools/). It pulls every
+  # MADGRADES_DEPLOY_INTERVAL seconds and, on a new commit, pulls the pinned
+  # images, runs v1's migrations and reseeds when its data changed, rolls
+  # api, api-v2 and the site without dropping a request, and recreates
+  # whatever else changed, itself last.
+  deployer:
+    <<: *service
+    image: &stack-tools ghcr.io/madgrades/stack-tools:main
+    command: deploy
+    # Compose, run in here, resolves the stack's bind mounts against the
+    # checkout's path, which the Docker daemon then reads on the host, so the
+    # checkout is mounted at the path it has there.
+    working_dir: ${PWD}
+    volumes:
+      - .:${PWD}
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    environment:
+      MADGRADES_DEPLOY_INTERVAL: ${MADGRADES_DEPLOY_INTERVAL:-300}
+      MADGRADES_ROLLOUT_TIMEOUT: ${MADGRADES_ROLLOUT_TIMEOUT:-300}
+    mem_limit: 128m
+
+  # Raises the host's initial TCP congestion and receive windows on its
+  # default routes, checked every few minutes (stack-tools/src/routes.rs).
+  tune-routes:
+    <<: *service
+    profiles: [tune-routes]
+    image: *stack-tools
+    command: tune-routes
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    environment:
+      MADGRADES_INITCWND: ${MADGRADES_INITCWND:-40}
+    mem_limit: 32m
+
+  # v1: the Rails API and its databases.
+  api:
+    <<: [*service, *api-v1]
+    profiles: [v1]
+    command: .dockerfiles/run-api.sh
+    healthcheck:
+      test: curl -s -f http://localhost:3000 >/dev/null || exit 1
+      interval: 10s
+      timeout: 10s
+      retries: 6
+    depends_on:
+      database:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    stop_grace_period: 30s
+
+  database:
+    <<: *service
+    profiles: [v1]
+    image: mariadb:10.0@sha256:6d782a4be2f66ff527e0243fed2bdc704fd827b8a39503db6e5ed613f0eb0145
+    command: --max_allowed_packet=1G
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-}
+      MYSQL_USER: ${MYSQL_USER:-}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: mysqladmin ping -u${MYSQL_USER:-} -p${MYSQL_PASSWORD:-} >/dev/null || exit 1
+      interval: 10s
+      timeout: 10s
+      retries: 6
+    mem_limit: ${DATABASE_MEM_LIMIT:-768m}
+
+  elasticsearch:
+    <<: *service
+    profiles: [v1]
+    image: elasticsearch:8.11.0@sha256:2cadca6c21de5802b085f25532bba11cb893589b64ca8c94d62ac69eec923fad
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      # Without a fixed heap, Elasticsearch takes half the machine's memory
+      # and gets killed for running out of it during the reindex.
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: curl -s -f http://elasticsearch:9200/_cat/health >/dev/null || exit 1
+      interval: 10s
+      timeout: 10s
+      retries: 6
+    # The 512 MB heap plus about 400 MB off it.
+    mem_limit: ${ELASTICSEARCH_MEM_LIMIT:-1280m}
+
+  # v1's one-off jobs, which the deployer runs (v1-jobs profile).
+  fetch-seed-data:
+    profiles: [v1-jobs]
+    image: ghcr.io/madgrades/uw-madison-pdf-archive:latest@sha256:8083fea473328739ada589d20aa619757876e6b256bd06837e0f0a25f1fc96b1
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    volumes:
+      - seed-data:/mnt
+  migrate:
+    <<: *api-v1
+    profiles: [v1-jobs]
+    command: .dockerfiles/run-migrations.sh
+  seed:
+    <<: *api-v1
+    profiles: [v1-jobs]
+    command: .dockerfiles/run-seed.sh
+    volumes:
+      - seed-data:/seed
+    mem_limit: ${SEED_MEM_LIMIT:-1g}
+
+volumes:
+  caddy-data:
+  caddy-config:
+  api-v2-data:
+    name: ${API_V2_DATA_VOLUME_NAME:-${COMPOSE_PROJECT_NAME}_api-v2-data}
+  mysql-data:
+    name: ${MYSQL_DATA_VOLUME_NAME:-${COMPOSE_PROJECT_NAME}_mysql-data}
+  elasticsearch-data:
+    name: ${ELASTICSEARCH_DATA_VOLUME_NAME:-${COMPOSE_PROJECT_NAME}_elasticsearch-data}
+  seed-data:
+    name: ${SEED_DATA_VOLUME_NAME:-${COMPOSE_PROJECT_NAME}_seed-data}

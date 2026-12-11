@@ -1,7 +1,8 @@
 # proto-file: https://github.com/Madgrades/api.madgrades.com/blob/main/v2/proto/madgrades/config/v1/config.proto
 # proto-message: madgrades.config.v1.Config
 #
-# Production configuration for api-v2, mounted read-only into its container.
+# Legacy layout: the same as public.textproto, kept only until every
+# deployment runs compose.yml (README.md).
 # Secrets never go here: api-v2 reads MADGRADES_GITHUB_CLIENT_SECRET,
 # MADGRADES_COOKIE_KEY and MADGRADES_GITHUB_TOKEN from the environment, which
 # docker-compose.yml fills from .env.
@@ -23,9 +24,7 @@ github_app {
 
 # The proxy sets X-Forwarded-For to the visitor's address, the
 # CF-Connecting-IP that Cloudflare sets (proxy/Caddyfile). api-v2 publishes no
-# port, so only the proxy reaches it, and the firewall lets only Cloudflare
-# reach the proxy. Without that, a client could choose the address its rate
-# limit is counted for.
+# port, so only the proxy reaches it.
 trusted_proxy: true
 
 # The Rails api inside the stack, on the port docker-compose.yml gives it.

@@ -1,4 +1,6 @@
 version: "3.9"
+# Legacy layout, kept only until every deployment runs compose.yml
+# (README.md). Its api-v2 pin follows compose.production.yml's.
 x-api:
   &x-api
   image: ghcr.io/madgrades/api.madgrades.com:latest@sha256:7bab2f94ed9611087af7ce584516ceab4f58eb44e9526bbdda1eace40999b913
