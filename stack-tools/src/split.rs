@@ -225,13 +225,28 @@ pub fn decide(config: &Config, request: &Request<'_>, fresh_visitor: &str) -> De
             set_cookie,
         })
     };
+    // A page request without a valid id gets one whatever then decides its
+    // variant, so its bucket is in place before a force or choice ends.
+    // Crawlers get none.
+    let crawler = is_crawler(request.user_agent);
+    let (visitor, set_cookie) = match visitor {
+        _ if crawler => (None, None),
+        Some(id) => (Some(id), None),
+        None if is_page(request.accept) => (
+            Some(fresh_visitor),
+            Some(format!(
+                "{VISITOR_COOKIE}={fresh_visitor}; Path=/; Max-Age={YEAR_SECONDS}; SameSite=Lax; Secure; HttpOnly"
+            )),
+        ),
+        None => (None, None),
+    };
     if let Some(variant) = cookie(CHOICE_COOKIE).and_then(Variant::parse) {
-        return serve(variant, Reason::Choice, visitor, None);
+        return serve(variant, Reason::Choice, visitor, set_cookie);
     }
     if config.force_classic {
-        return serve(Variant::Classic, Reason::Forced, visitor, None);
+        return serve(Variant::Classic, Reason::Forced, visitor, set_cookie);
     }
-    if is_crawler(request.user_agent) {
+    if crawler {
         let variant = if config.new_basis_points >= 10_000 {
             Variant::New
         } else {
@@ -239,15 +254,8 @@ pub fn decide(config: &Config, request: &Request<'_>, fresh_visitor: &str) -> De
         };
         return serve(variant, Reason::Crawler, None, None);
     }
-    let (visitor, set_cookie) = match visitor {
-        Some(id) => (id, None),
-        None if is_page(request.accept) => (
-            fresh_visitor,
-            Some(format!(
-                "{VISITOR_COOKIE}={fresh_visitor}; Path=/; Max-Age={YEAR_SECONDS}; SameSite=Lax; Secure; HttpOnly"
-            )),
-        ),
-        None => return serve(Variant::Classic, Reason::NoVisitor, None, None),
+    let Some(visitor) = visitor else {
+        return serve(Variant::Classic, Reason::NoVisitor, None, None);
     };
     let variant = if bucket(EXPERIMENT, &config.salt, visitor) < config.new_basis_points {
         Variant::New
@@ -565,6 +573,52 @@ mod tests {
             (serve.variant, serve.reason, serve.set_cookie),
             (Variant::Classic, Reason::Forced, None)
         );
+    }
+
+    #[test]
+    fn a_new_visitor_gets_an_id_under_the_force_and_a_choice_too() {
+        // Ids are handed out whatever decides the variant, so a visitor's
+        // bucket is in place before the force is lifted or the choice cleared.
+        let forced = Config::parse("1", "classic", "s1").unwrap();
+        let serve = served(decide(&forced, &page("/", None), FRESH));
+        assert_eq!(
+            (serve.variant, serve.reason, serve.visitor.as_deref()),
+            (Variant::Classic, Reason::Forced, Some(FRESH))
+        );
+        assert!(
+            serve
+                .set_cookie
+                .is_some_and(|c| c.starts_with("mg_vid=ffff"))
+        );
+
+        let serve = served(decide(
+            &config("1"),
+            &page("/", Some("mg_variant=new")),
+            FRESH,
+        ));
+        assert_eq!(
+            (serve.variant, serve.reason, serve.visitor.as_deref()),
+            (Variant::New, Reason::Choice, Some(FRESH))
+        );
+        assert!(
+            serve
+                .set_cookie
+                .is_some_and(|c| c.starts_with("mg_vid=ffff"))
+        );
+
+        let not_a_page = Request {
+            accept: Some("*/*"),
+            ..page("/", None)
+        };
+        let serve = served(decide(&forced, &not_a_page, FRESH));
+        assert_eq!((serve.visitor, serve.set_cookie), (None, None));
+
+        let crawler = Request {
+            user_agent: Some("Mozilla/5.0 (compatible; Googlebot/2.1)"),
+            ..page("/", None)
+        };
+        let serve = served(decide(&forced, &crawler, FRESH));
+        assert_eq!((serve.visitor, serve.set_cookie), (None, None));
     }
 
     #[test]
