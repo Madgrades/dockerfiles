@@ -15,4 +15,4 @@ services:
   split:
     environment:
       ROLLOUT_NEW_PERCENT: "1"
-      ROLLOUT_FORCE: "classic"
+      ROLLOUT_FORCE: ""
