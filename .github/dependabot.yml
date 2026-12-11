@@ -12,3 +12,8 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: elasticsearch
         update-types: ["version-update:semver-major"]
+  # Caddy on a dedicated host (host/README.md).
+  - package-ecosystem: docker-compose
+    directory: /host
+    schedule:
+      interval: daily

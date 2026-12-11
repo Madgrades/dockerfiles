@@ -1,0 +1,20 @@
+# Sizes beta/compose.yml for a dedicated host with 1 vCPU and 1 GB of RAM
+# (README.md). beta/.env names it in COMPOSE_FILE there, so ./compose and
+# deploy.sh read it after compose.yml; the shared staging host doesn't.
+#
+# A container's memory limit counts the page cache its files fill, and at
+# the limit the kernel drops cache rather than killing anything. So
+# api-v2's limit is far above its about 30 MB of its own: the rest is room
+# for its SQLite files' cache. The limits add up to more than the RAM on
+# purpose; they cap a runaway, and the 2 GB swap file is the backstop
+# (deploy/bootstrap-host.sh). Docker lets each container swap as much again
+# as its limit.
+services:
+  api-v2:
+    # compose.yml's 1.5 is more CPUs than the host has, which Docker refuses.
+    cpus: 1
+    mem_limit: 640m
+  site:
+    # About 60 to 100 MB in use. A rollout runs two for a moment.
+    cpus: 1
+    mem_limit: 256m
