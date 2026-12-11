@@ -5,4 +5,4 @@ services:
   api-v2:
     image: ghcr.io/madgrades/api-v2:sha-da0ceb80b11bf2db7a893f3f6937392564970757@sha256:ad74bc040177d28f8bfcd05b6233c4a5c5ff7a9cc9872363e7f27afe44dad3a2
   site:
-    image: ghcr.io/madgrades/site-v2:sha-1d34561356221c213e36254497a1939ff6cd6e24@sha256:3a640928f199c2c76fad4c6ea624d2d350ce0ab6f380abc14f607b7a39c24a13
+    image: ghcr.io/madgrades/site-v2:sha-691addb4aba817c01c98ce8085300e2bcfe9c0ec@sha256:09dea54bdf2814fe980db4932a2bfa557bb99791fcf8d63269db4754b5693043
