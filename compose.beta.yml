@@ -3,6 +3,6 @@
 # its pin to compose.production.yml once beta has run it.
 services:
   api-v2:
-    image: ghcr.io/madgrades/api-v2:sha-f055aed073b67dc818100d63ca665d6c1c3af836@sha256:0b4b68fd56085cc1a7d60aef3f088ce3093f05f7e7a161523d80a902dee6ceda
+    image: ghcr.io/madgrades/api-v2:sha-b374737238a65036c9832533c5d16280b5bd7edc@sha256:cf2914b532dd00c5df4b1979f19c8bd257a0a1e351bb0bb40009c397b6c2bde9
   site:
     image: ghcr.io/madgrades/site-v2:sha-c5155389b2baec38987dbaa0c7c13df07db93872@sha256:976bb074944c9adf4ffe40fc3627c57993bf4882640b553c695bf5e9f877a2cf
