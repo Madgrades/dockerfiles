@@ -195,6 +195,17 @@ else
   systemctl restart madgrades-firewall.service
 fi
 
+log "TCP: larger initial window"
+install -m 755 "$home/madgrades/deploy/initcwnd.sh" /usr/local/sbin/madgrades-initcwnd
+install -m 644 "$home/madgrades/deploy/madgrades-initcwnd.service" "$home/madgrades/deploy/madgrades-initcwnd.timer" /etc/systemd/system/
+if in_container; then
+  skip "changing the default route"
+else
+  systemctl daemon-reload
+  systemctl enable --now madgrades-initcwnd.timer
+  systemctl start madgrades-initcwnd.service
+fi
+
 log "SSH: keys only"
 if [[ ! -s /root/.ssh/authorized_keys && ! -s $home/.ssh/authorized_keys ]]; then
   echo "No SSH key in root's or $DEPLOY_USER's authorized_keys; leaving password logins on" >&2
