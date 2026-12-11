@@ -84,3 +84,35 @@ sudo systemctl enable --now madgrades-firewall.service
 
 Cloudflare rarely changes its ranges; when it does, rerun the two `curl`
 lines and `sudo systemctl restart madgrades-firewall.service`.
+
+## On the shared host
+
+Production can also run on the shared host, beside the sites its own Caddy
+serves, from a clone of this repo at `~/madgrades`. It runs the same root
+`docker-compose.yml` and `deploy.sh`, with `shared-host/compose.yml` layered
+over them: the proxy publishes no port and joins the host's `web_default`
+network, MariaDB and Elasticsearch are pinned by digest, watchtower leaves
+the containers alone, and each has a memory limit. Its `.env` is production's,
+with these two lines:
+
+```sh
+COMPOSE_PROJECT_NAME=madgrades-prod
+COMPOSE_FILE=docker-compose.yml:shared-host/compose.yml
+```
+
+The host's Caddy serves api.madgrades.com and www.madgrades.com with the
+block in `shared-host/Caddyfile`, pasted into `~/web/Caddyfile` there.
+
+The deploy timer is a user timer, as beta's is:
+
+```sh
+mkdir -p ~/.config/systemd/user
+cp ~/madgrades/shared-host/madgrades-prod-deploy.service ~/madgrades/shared-host/madgrades-prod-deploy.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now madgrades-prod-deploy.timer
+```
+
+Install it only once the host serves api.madgrades.com, and turn off the
+production server's timer at the same time
+(`sudo systemctl disable --now madgrades-deploy.timer`), so one host
+deploys at a time.
