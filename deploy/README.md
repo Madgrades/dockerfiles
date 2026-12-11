@@ -37,9 +37,9 @@ key, no secrets, no workflow that reaches it.
   `staging/images.env`, then promote it here by copying that digest to the
   image's pin in `docker-compose.yml`. Production never reads
   `staging/images.env`.
-- The public beta, beta.madgrades.com, is the `site` service here, on
-  production's api-v2. Promoting a site-v2 that staging has run to beta is
-  copying its digest from `staging/images.env` to the `site` pin.
+- The public beta, beta.madgrades.com, runs beside staging on the staging
+  host from `beta/`, at its own pins in `beta/images.env`
+  ([beta/README.md](../beta/README.md)).
 
 ## Installing on the server
 
