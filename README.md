@@ -74,6 +74,7 @@ The files:
 | `MADGRADES_API_V2_CONFIG` | `public` or `internal`. |
 | `MADGRADES_GITHUB_CLIENT_SECRET`, `MADGRADES_COOKIE_KEY`, `MADGRADES_GITHUB_TOKEN` | api-v2's secrets, with `public` only. |
 | `SITE_KEY`, `UPTIME_ROBOT_API_KEY` | The site's key in its api-v2, and the optional status badge key. |
+| `SNOWFALL_DEFAULT_ON` | `true` starts the site's winter snow on for visitors who haven't chosen; off by default. |
 | `SECRET_KEY_BASE`, `GITHUB_KEY`, `GITHUB_SECRET`, `MYSQL_*` | v1's secrets. |
 | `MADGRADES_DEPLOY_INTERVAL`, `MADGRADES_ROLLOUT_TIMEOUT` | How often the deployer pulls, and how long a new container gets to turn healthy. |
 | `*_CPUS`, `*_MEM_LIMIT` | Each service's CPU and memory caps. |
@@ -119,6 +120,9 @@ state: an unchanged service is left alone.
 - Deploy again now: `docker compose restart deployer`.
 - Replace a container without dropping requests, such as to clear the
   site's cache: `docker compose exec deployer madgrades-stack rollout --force site`.
+- Turn the site's winter snow on by default (or back off): set
+  `SNOWFALL_DEFAULT_ON=true` (or `false`) in `.env` without printing it,
+  then `docker compose exec deployer madgrades-stack rollout --force site`.
 - Reseed v1: `docker compose exec deployer madgrades-stack reseed`.
 - Don't change an image by hand: the deployer goes back to the pin. Pin it
   instead.
