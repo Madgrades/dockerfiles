@@ -7,7 +7,7 @@ services:
     image: ghcr.io/madgrades/api-v2:sha-da0ceb80b11bf2db7a893f3f6937392564970757@sha256:ad74bc040177d28f8bfcd05b6233c4a5c5ff7a9cc9872363e7f27afe44dad3a2
   # Runs only once production's COMPOSE_PROFILES has site.
   site:
-    image: ghcr.io/madgrades/site-v2:sha-de6aef246bb29003b019e55c0c0bc11876451bf1@sha256:e15475d08a899d3a936c9e4da4466241f78e7f81f260cfebd673f668328f8bd5
+    image: ghcr.io/madgrades/site-v2:sha-9eccd7148026d6727bf18eea427782fdd31ce2d0@sha256:8119bc6a73c25415e6213e6e9d5245d57027759687734ce1baa2c76487fd3f47
   # The v2 rollout on madgrades.com: the share of visitors who get the new
   # variant (0 to 100), and ROLLOUT_FORCE: classic to send everyone to the
   # classic one. madgrades.com's docs/DEPLOYMENT.md has the ramp and its
