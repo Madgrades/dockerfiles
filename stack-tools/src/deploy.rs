@@ -1,0 +1,295 @@
+//! Deploys the commit the checkout is at. Compose labels every container
+//! with the hash of the config it was made from, so the deploy keeps no
+//! state of its own: a service whose running container has another hash
+//! than its current config is replaced, and the rest are left alone.
+
+use std::{thread::sleep, time::Duration};
+
+use anyhow::Context;
+
+use crate::{
+    checkout::Checkout,
+    compose::{self, Compose},
+    rollout::{self, Outcome},
+};
+
+pub struct Settings {
+    pub interval: Duration,
+    pub rollout_timeout: Duration,
+}
+
+/// The profile v1's one-off jobs are in, so `up` never starts them: the
+/// deployer runs each when it is needed.
+const JOBS_PROFILE: &str = "v1-jobs";
+const FETCH_SEED_DATA: &str = "fetch-seed-data";
+const MIGRATE: &str = "migrate";
+const SEED: &str = "seed";
+
+/// v1's API, which runs only with its databases, and which needs its
+/// migrations run before a new image starts.
+const API_V1: &str = "api";
+const API_V2: &str = "api-v2";
+const SITE: &str = "site";
+const DEPLOYER: &str = "deployer";
+
+/// Services that hold data and start before the rest, each waited on until
+/// healthy.
+const DATABASES: [&str; 2] = ["database", "elasticsearch"];
+
+/// Services rolled without dropping a request, in this order: v1, then
+/// api-v2, which forwards /v1 to it, then the site, which calls api-v2.
+const ROLLED: [&str; 3] = [API_V1, API_V2, SITE];
+
+/// What a deploy does with the services the profiles enable.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Plan {
+    databases: Vec<String>,
+    /// Whether v1 runs, and so its migrations and seed with it.
+    v1: bool,
+    rolled: Vec<String>,
+    /// Services recreated when their config changes, such as Caddy, which
+    /// reloads its Caddyfile by itself.
+    recreated: Vec<String>,
+    deployer: bool,
+}
+
+fn plan(enabled: &[String]) -> Plan {
+    let has = |name: &str| enabled.iter().any(|s| s == name);
+    Plan {
+        databases: DATABASES
+            .iter()
+            .filter(|s| has(s))
+            .map(|s| (*s).to_owned())
+            .collect(),
+        v1: has(API_V1),
+        rolled: ROLLED
+            .iter()
+            .filter(|s| has(s))
+            .map(|s| (*s).to_owned())
+            .collect(),
+        recreated: enabled
+            .iter()
+            .filter(|s| {
+                !DATABASES.contains(&s.as_str())
+                    && !ROLLED.contains(&s.as_str())
+                    && s.as_str() != DEPLOYER
+            })
+            .cloned()
+            .collect(),
+        deployer: has(DEPLOYER),
+    }
+}
+
+/// Deploys the checkout's commit once, without pulling.
+pub fn once(compose: &Compose, checkout: &Checkout, settings: &Settings) -> anyhow::Result<()> {
+    checkout.check_mounted()?;
+    let head = checkout.head()?;
+    eprintln!("Deploying {head}");
+    deploy(compose, settings)
+}
+
+/// Pulls the checkout every interval and deploys each commit it has not yet
+/// deployed. A failed deploy is tried again at the next interval, and the
+/// commit running when the deployer starts is deployed too, so restarting the
+/// deployer deploys again.
+pub fn forever(compose: &Compose, checkout: &Checkout, settings: &Settings) -> anyhow::Result<()> {
+    checkout.check_mounted()?;
+    let mut deployed: Option<String> = None;
+    loop {
+        if let Err(error) = checkout.pull() {
+            eprintln!("error: {error:#}");
+        }
+        match checkout.head() {
+            Ok(head) if deployed.as_ref() != Some(&head) => {
+                eprintln!("Deploying {head}");
+                match deploy(compose, settings) {
+                    Ok(()) => {
+                        eprintln!("Deployed {head}");
+                        deployed = Some(head);
+                    }
+                    Err(error) => eprintln!("error: deploying {head}: {error:#}"),
+                }
+            }
+            Ok(_) => {}
+            Err(error) => eprintln!("error: {error:#}"),
+        }
+        sleep(settings.interval);
+    }
+}
+
+fn deploy(compose: &Compose, settings: &Settings) -> anyhow::Result<()> {
+    let plan = plan(&compose.services()?);
+
+    // Pull first, so a missing image fails the deploy before anything
+    // changes.
+    compose.run(["pull", "--quiet"])?;
+    if plan.v1 {
+        compose.run([
+            "--profile",
+            JOBS_PROFILE,
+            "pull",
+            "--quiet",
+            FETCH_SEED_DATA,
+            MIGRATE,
+            SEED,
+        ])?;
+    }
+
+    if !plan.databases.is_empty() {
+        let mut args = vec!["up", "-d", "--no-deps", "--wait"];
+        args.extend(plan.databases.iter().map(String::as_str));
+        compose.run(args)?;
+    }
+
+    if plan.v1 {
+        let seed = seed_data_changed(compose)?;
+        if seed {
+            fetch_seed_data(compose)?;
+        }
+        if seed || rollout::needs_roll(compose, API_V1)? {
+            run_job(compose, MIGRATE)?;
+        }
+        if seed {
+            run_job(compose, SEED)?;
+        }
+    }
+
+    let mut api_v2_changed = false;
+    for service in &plan.rolled {
+        // The site caches API answers in memory by data version only, so a
+        // new api-v2 gets a new site too, or pages stay stale until the data
+        // changes.
+        let force = service == SITE && api_v2_changed;
+        let outcome = rollout::roll(compose, service, force, settings.rollout_timeout)?;
+        if service == API_V2 && outcome != Outcome::Unchanged {
+            api_v2_changed = true;
+        }
+    }
+
+    if !plan.recreated.is_empty() {
+        let mut args = vec!["up", "-d", "--no-deps"];
+        args.extend(plan.recreated.iter().map(String::as_str));
+        compose.run(&args)?;
+        // Only now, once a replacement such as a renamed Caddy is up, remove
+        // the containers of services the stack no longer has.
+        args.push("--remove-orphans");
+        compose.run(&args)?;
+    }
+
+    if plan.deployer && rollout::needs_roll(compose, DEPLOYER)? {
+        eprintln!("The deployer's config changed; replacing it");
+        compose.run([
+            "run",
+            "-d",
+            "--rm",
+            "--no-deps",
+            DEPLOYER,
+            "replace-deployer",
+        ])?;
+    }
+    Ok(())
+}
+
+/// Whether the seed data's image differs from the one its last run used, or
+/// it never ran.
+fn seed_data_changed(compose: &Compose) -> anyhow::Result<bool> {
+    let ran = compose.containers(FETCH_SEED_DATA, true)?;
+    let [last] = ran.as_slice() else {
+        return Ok(true);
+    };
+    let had = compose::docker(["inspect", "-f", "{{.Image}}", last])?;
+    let image = compose.image(JOBS_PROFILE, FETCH_SEED_DATA)?;
+    let want = compose::docker(["image", "inspect", "-f", "{{.Id}}", &image])?;
+    Ok(had.trim() != want.trim())
+}
+
+/// Copies the pinned seed data into its volume. Run with `up`, not `run`, so
+/// its container stays to record which image it came from.
+fn fetch_seed_data(compose: &Compose) -> anyhow::Result<()> {
+    eprintln!("Fetching the seed data");
+    compose.run([
+        "--profile",
+        JOBS_PROFILE,
+        "up",
+        "--no-deps",
+        "--no-log-prefix",
+        "--exit-code-from",
+        FETCH_SEED_DATA,
+        FETCH_SEED_DATA,
+    ])
+}
+
+fn run_job(compose: &Compose, job: &str) -> anyhow::Result<()> {
+    eprintln!("Running {job}");
+    compose
+        .run(["--profile", JOBS_PROFILE, "run", "--rm", "--no-deps", job])
+        .with_context(|| format!("v1's {job}"))
+}
+
+/// Fetches the seed data, migrates and seeds, whether or not it changed.
+pub fn reseed(compose: &Compose) -> anyhow::Result<()> {
+    compose.run([
+        "up",
+        "-d",
+        "--no-deps",
+        "--wait",
+        DATABASES[0],
+        DATABASES[1],
+    ])?;
+    fetch_seed_data(compose)?;
+    run_job(compose, MIGRATE)?;
+    run_job(compose, SEED)
+}
+
+/// Recreates the deployer from its current config, after a moment for the
+/// deployer that started this to finish its deploy.
+pub fn replace_deployer(compose: &Compose) -> anyhow::Result<()> {
+    sleep(Duration::from_secs(5));
+    compose.run(["up", "-d", "--no-deps", DEPLOYER])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn production_plan() {
+        let enabled = names(&[
+            "elasticsearch",
+            "caddy",
+            "database",
+            "api-v2",
+            "api",
+            "deployer",
+        ]);
+        assert_eq!(
+            plan(&enabled),
+            Plan {
+                databases: names(&["database", "elasticsearch"]),
+                v1: true,
+                rolled: names(&["api", "api-v2"]),
+                recreated: names(&["caddy"]),
+                deployer: true,
+            }
+        );
+    }
+
+    #[test]
+    fn beta_plan() {
+        let enabled = names(&["site", "api-v2", "caddy", "tune-routes", "deployer"]);
+        assert_eq!(
+            plan(&enabled),
+            Plan {
+                databases: vec![],
+                v1: false,
+                rolled: names(&["api-v2", "site"]),
+                recreated: names(&["caddy", "tune-routes"]),
+                deployer: true,
+            }
+        );
+    }
+}

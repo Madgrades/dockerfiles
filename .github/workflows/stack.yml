@@ -1,0 +1,84 @@
+name: Stack
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+permissions:
+  contents: read
+concurrency:
+  group: stack-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  compose:
+    name: Compose config
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Each environment's layers, with every profile, from .env.example,
+      # so a broken file or a variable the stack needs fails here.
+      - name: Check each environment's config
+        run: |
+          cp .env.example .env
+          export COMPOSE_PROFILES=v1,v1-jobs,site,tune-routes
+          for files in compose.yml:compose.production.yml \
+            compose.yml:compose.beta.yml \
+            compose.yml:compose.production.yml:compose.edge-network.yml; do
+            echo "== $files"
+            COMPOSE_FILE=$files MADGRADES_EDGE_NETWORK=edge docker compose config --quiet
+          done
+
+  stack-tools:
+    name: stack-tools image
+    runs-on: ubuntu-latest
+    # Pushes sha-<commit> from this repo's own branches, so a PR can pin the
+    # image it builds, and main from main.
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PUSH: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Check (fmt, clippy, tests)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: stack-tools
+          target: check
+          cache-from: type=gha,scope=stack-tools
+          cache-to: type=gha,mode=max,scope=stack-tools
+      - name: Log in to GitHub Container Registry
+        if: env.PUSH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tags
+        id: tags
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          MAIN: ${{ github.event_name == 'push' }}
+        run: |
+          {
+            echo 'list<<EOF'
+            echo "ghcr.io/madgrades/stack-tools:sha-$SHA"
+            if [[ $MAIN == true ]]; then echo ghcr.io/madgrades/stack-tools:main; fi
+            echo EOF
+          } >>"$GITHUB_OUTPUT"
+      - name: Build, and push from this repo
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: stack-tools
+          push: ${{ env.PUSH == 'true' }}
+          tags: ${{ steps.tags.outputs.list }}
+          labels: org.opencontainers.image.source=https://github.com/Madgrades/dockerfiles
+          cache-from: type=gha,scope=stack-tools
