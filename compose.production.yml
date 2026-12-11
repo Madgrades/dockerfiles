@@ -14,5 +14,5 @@ services:
   # gates. Runs once production's COMPOSE_PROFILES has split.
   split:
     environment:
-      ROLLOUT_NEW_PERCENT: "0"
+      ROLLOUT_NEW_PERCENT: "1"
       ROLLOUT_FORCE: ""
