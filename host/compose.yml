@@ -3,7 +3,7 @@
 # over plain HTTP (the zone's SSL mode is Flexible), and the host's firewall
 # lets only Cloudflare in (deploy/firewall.sh). README.md sets it up.
 #
-# Its network is named web_default, the name of the shared staging host's
+# Its network is named web_default, the name of the shared host's
 # Caddy network, so beta/compose.yml joins it unchanged.
 name: madgrades-host
 

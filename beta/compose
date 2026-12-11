@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs docker compose for the staging stack with api-v2 and site-v2 at the
+# Runs docker compose for the beta stack with api-v2 and site-v2 at the
 # digests images.env pins, such as `./compose ps` or `./compose logs site`.
 set -euo pipefail
 cd "$(dirname "$0")"

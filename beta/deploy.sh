@@ -1,5 +1,5 @@
 #!/bin/bash
-# Deploys the staging stack on the staging host. Pulls this repo and, when it
+# Deploys the beta stack on its host. Pulls this repo and, when it
 # changed since the last deploy, pulls the pinned images and starts what
 # changed. A systemd user timer runs it (README.md). FORCE_DEPLOY=1 deploys an
 # unchanged commit. It never touches production: that is ../deploy.sh on the

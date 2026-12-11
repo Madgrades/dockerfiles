@@ -1,6 +1,6 @@
 # Caddy on a dedicated host (compose.yml). Each site's block is its stack's
 # own Caddyfile, mounted under /etc/caddy/sites/, the same block the shared
-# staging host's Caddy serves, so both hosts answer alike.
+# host's Caddy serves, so both hosts answer alike.
 {
 	# Sites are http:// only: Cloudflare terminates TLS (Flexible).
 	auto_https off

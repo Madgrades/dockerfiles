@@ -1,7 +1,6 @@
-# The public beta, beta.madgrades.com, on the staging host beside staging:
-# its own api-v2 (own api.sqlite and course data, the same course-db releases
-# production uses) and site-v2 calling it, pinned apart from staging in
-# images.env. The host's own Caddy serves the site (Caddyfile).
+# The public beta, beta.madgrades.com, on the shared host: its own api-v2
+# (own api.sqlite and course data, the same course-db releases production
+# uses) and site-v2 calling it, pinned apart from production in images.env. The host's own Caddy serves the site (Caddyfile).
 #
 # Run it through ./compose, not docker compose: ./compose sets API_V2_IMAGE
 # and SITE_V2_IMAGE to the digests images.env pins.

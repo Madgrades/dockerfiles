@@ -7,7 +7,7 @@ beta.madgrades.com first, and is meant to take api.madgrades.com and
 madgrades.com later.
 
 It reuses `../beta/` as it is: the same `compose.yml`, pins, deploy script
-and timer the shared staging host runs. What a dedicated host adds lives
+and timer the shared host runs. What a dedicated host adds lives
 here:
 
 - `compose.yml`, the `madgrades-host` Compose project: Caddy on port 80,
@@ -24,7 +24,7 @@ here:
   host has, and Docker refuses to start the containers.
 - `../deploy/bootstrap-host.sh` prepares the bare VPS.
 
-On the shared staging host nothing changes: it doesn't read `host/`, and its
+On the shared host nothing changes: it doesn't read `host/`, and its
 beta `.env` has no `COMPOSE_FILE`.
 
 ## Memory on 1 GB
@@ -148,7 +148,7 @@ systemctl --user list-timers
 ```
 
 From here it deploys beta's pins within five minutes of a merge, as on the
-shared host ([../staging/README.md](../staging/README.md#deploying)).
+shared host ([../beta/README.md](../beta/README.md#deploying)).
 
 ## 4. Verify on the host
 
@@ -209,8 +209,9 @@ rm .env .deployed
 
 Then remove the `http://beta.madgrades.com` block from `~/web/Caddyfile`,
 editing the file in place, and reload that Caddy as
-[../staging/README.md](../staging/README.md#installing-on-the-host)
-describes. Keep the clone: staging runs from it. `down` keeps the
+[../beta/README.md](../beta/README.md#installing-on-the-host)
+describes. Once nothing else runs from it, `rm -rf ~/madgrades` removes the
+clone. `down` keeps the
 `madgrades-beta_api-v2-data` volume; once sure, `docker volume rm
 madgrades-beta_api-v2-data` frees its course data.
 
