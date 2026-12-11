@@ -11,6 +11,7 @@
 set -euo pipefail
 
 window=${INITCWND:-40}
+status=0
 
 for family in -4 -6; do
   while IFS= read -r route; do
@@ -19,10 +20,18 @@ for family in -4 -6; do
        [[ $route == *"initrwnd $window"* ]]; then
       continue
     fi
-    # Drop any old values, then set ours on the same route.
-    base=$(sed -E 's/ init(c|r)wnd [0-9]+//g' <<<"$route")
+    # Drop any old values, and the "expires 1234sec" that ip(8) prints for
+    # routes learned from IPv6 router adverts but won't accept back.
+    base=$(sed -E 's/ init(c|r)wnd [0-9]+//g; s/ expires [0-9]+sec//' <<<"$route")
     # shellcheck disable=SC2086 # the route is a list of ip(8) arguments
-    ip "$family" route change $base initcwnd "$window" initrwnd "$window"
-    echo "set initcwnd/initrwnd $window on: $base"
+    if ip "$family" route change $base initcwnd "$window" initrwnd "$window"; then
+      echo "set initcwnd/initrwnd $window on: $base"
+    else
+      # Keep going so one odd route doesn't leave the others unset.
+      echo "could not set initcwnd/initrwnd on: $base" >&2
+      status=1
+    fi
   done < <(ip "$family" route show default)
 done
+
+exit "$status"
