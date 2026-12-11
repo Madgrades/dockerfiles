@@ -89,6 +89,9 @@ services:
       MADGRADES_GITHUB_CLIENT_SECRET:
       MADGRADES_COOKIE_KEY:
       MADGRADES_GITHUB_TOKEN:
+      # Our automated checks send it through the site, so their calls get a
+      # bucket of their own rather than the visitors' on their network.
+      MADGRADES_CHECK_KEY:
     volumes:
       # api.sqlite (accounts), its backups and the course data releases.
       - api-v2-data:/data

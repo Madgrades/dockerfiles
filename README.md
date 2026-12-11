@@ -73,6 +73,7 @@ The files:
 | `MADGRADES_EDGE_NETWORK`, `MADGRADES_EDGE_ALIAS`, `MADGRADES_FRONT_PROXIES` | Behind another reverse proxy: its network, Caddy's name there, and that network's subnet. |
 | `MADGRADES_API_V2_CONFIG` | `public` or `internal`. |
 | `MADGRADES_GITHUB_CLIENT_SECRET`, `MADGRADES_COOKIE_KEY`, `MADGRADES_GITHUB_TOKEN` | api-v2's secrets, with `public` only. |
+| `MADGRADES_CHECK_KEY` | Optional: the key our automated checks send through the site, so api-v2 counts their calls apart from visitors' (api.madgrades.com#269). Set on beta. |
 | `SITE_KEY`, `UPTIME_ROBOT_API_KEY` | The site's key in its api-v2, and the optional status badge key. |
 | `SNOWFALL_DEFAULT_ON` | `true` starts the site's winter snow on for visitors who haven't chosen; off by default. |
 | `SECRET_KEY_BASE`, `GITHUB_KEY`, `GITHUB_SECRET`, `MYSQL_*` | v1's secrets. |
