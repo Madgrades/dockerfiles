@@ -122,11 +122,3 @@ state: an unchanged service is left alone.
 - Reseed v1: `docker compose exec deployer madgrades-stack reseed`.
 - Don't change an image by hand: the deployer goes back to the pin. Pin it
   instead.
-
-## Legacy layout
-
-`docker-compose.yml`, `deploy.sh`, `proxy/`, `shared-host/` and
-`api-v2/config.textproto` are the previous layout, kept only until every
-deployment has moved to `compose.yml`. Don't use them for a new deployment.
-Until they go, a production api-v2 pin goes in both `compose.production.yml`
-and `docker-compose.yml`.
