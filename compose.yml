@@ -127,6 +127,10 @@ services:
       TRUSTED_PROXY: "true"
       UPTIME_ROBOT_API_KEY: ${UPTIME_ROBOT_API_KEY:-}
       SNOWFALL_DEFAULT_ON: ${SNOWFALL_DEFAULT_ON:-false}
+      # Feature flags (madgrades.com docs/FEATURE-FLAGS.md): the key that
+      # signs the owner's cookie, and the kill switch, names or *.
+      MADGRADES_FLAG_KEY: ${MADGRADES_FLAG_KEY:-}
+      MADGRADES_FLAGS_OFF: ${MADGRADES_FLAGS_OFF:-}
       ANALYTICS: gtag
       GA4_ID: ${GA4_ID:-G-B98Z7LLBL2}
       WEB_VITALS_SAMPLE: "0.2"

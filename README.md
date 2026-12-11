@@ -83,6 +83,8 @@ The files:
 | `MADGRADES_GITHUB_CLIENT_SECRET`, `MADGRADES_COOKIE_KEY`, `MADGRADES_GITHUB_TOKEN` | api-v2's secrets, with `public` only. |
 | `MADGRADES_CHECK_KEY` | Optional: the key our automated checks send through the site, so api-v2 counts their calls apart from visitors' (api.madgrades.com#269). Set on beta. |
 | `SITE_KEY`, `UPTIME_ROBOT_API_KEY` | The site's key in its api-v2, and the status badge key (a feature: required on beta and production). |
+| `MADGRADES_FLAG_KEY` | Signs the owner's cookie for the site's unfinished features (madgrades.com docs/FEATURE-FLAGS.md); required by the site on beta and production. |
+| `MADGRADES_FLAGS_OFF` | Feature flags forced off for everyone: names separated by commas, or `*`. |
 | `SNOWFALL_DEFAULT_ON` | `true` starts the site's winter snow on for visitors who haven't chosen; off by default. |
 | `SECRET_KEY_BASE`, `GITHUB_KEY`, `GITHUB_SECRET`, `MYSQL_*` | v1's secrets. |
 | `MADGRADES_DEPLOY_INTERVAL`, `MADGRADES_ROLLOUT_TIMEOUT` | How often the deployer pulls, and how long a new container gets to turn healthy. |
@@ -148,6 +150,12 @@ state: an unchanged service is left alone.
 - Turn the site's winter snow on by default (or back off): set
   `SNOWFALL_DEFAULT_ON=true` (or `false`) in `.env` without printing it,
   then `docker compose exec deployer madgrades-stack rollout --force site`.
+- Turn on the site's unfinished features in your browser: make a one-time
+  link with `docker compose exec site /nodejs/bin/node scripts/flags-link.ts`
+  and open it (madgrades.com docs/FEATURE-FLAGS.md).
+- Turn a feature off for everyone (the kill switch): set
+  `MADGRADES_FLAGS_OFF=name1,name2` (or `*`) in `.env`, then
+  `docker compose exec deployer madgrades-stack rollout --force site`.
 - Reseed v1: `docker compose exec deployer madgrades-stack reseed`.
 - The v2 rollout's numbers per variant (errors, 404s, upstream time,
   requests per visitor, opt-outs, sample ratio), from Caddy's split access
