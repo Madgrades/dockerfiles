@@ -25,19 +25,6 @@ http://api.madgrades.com {
 	import upstream api-v2:8080
 }
 
-# The new site's public beta, before it replaces madgrades.com. Search
-# engines are asked not to index it, so it doesn't compete with madgrades.com.
-http://beta.madgrades.com {
-	header X-Robots-Tag "noindex, nofollow"
-	# Cloudflare's edge is about 70 ms from this host, and a fresh or idle
-	# connection sends only about 14 KB per round trip at first. The home
-	# page's HTML is 130 KB raw but 30 KB gzipped, so compressing here cuts
-	# its body from about four round trips to two. Cloudflare asks for gzip
-	# and passes it on or re-encodes it for the visitor.
-	encode gzip
-	import upstream site:8080
-}
-
 # Redirect www.madgrades.com to the apex domain, preserving path and query.
 http://www.madgrades.com {
 	redir https://madgrades.com{uri} permanent
