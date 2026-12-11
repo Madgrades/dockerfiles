@@ -8,15 +8,24 @@ use std::{thread::sleep, time::Duration};
 use anyhow::Context;
 
 use crate::{
+    alert,
     checkout::Checkout,
     compose::{self, Compose},
+    env_schema::{self, Environment, Scope},
     rollout::{self, Outcome},
+    smoke,
 };
 
 pub struct Settings {
     pub interval: Duration,
     pub rollout_timeout: Duration,
+    pub environment: Environment,
+    pub alert_url: Option<String>,
 }
+
+/// The list every host's .env is checked against, in the checkout, so a
+/// commit that adds a variable to compose.yml lists it in the same deploy.
+const ENV_SCHEMA: &str = "env-schema.txt";
 
 /// The profile v1's one-off jobs are in, so `up` never starts them: the
 /// deployer runs each when it is needed.
@@ -87,7 +96,14 @@ pub fn once(compose: &Compose, checkout: &Checkout, settings: &Settings) -> anyh
     checkout.check_mounted()?;
     let head = checkout.head()?;
     eprintln!("Deploying {head}");
-    deploy(compose, settings)
+    let result = deploy(compose, settings);
+    if let Err(error) = &result {
+        alert::send(
+            settings.alert_url.as_deref(),
+            &format!("deploying {head}: {error:#}"),
+        );
+    }
+    result
 }
 
 /// Pulls the checkout every interval and deploys each commit it has not yet
@@ -97,6 +113,9 @@ pub fn once(compose: &Compose, checkout: &Checkout, settings: &Settings) -> anyh
 pub fn forever(compose: &Compose, checkout: &Checkout, settings: &Settings) -> anyhow::Result<()> {
     checkout.check_mounted()?;
     let mut deployed: Option<String> = None;
+    // A failure is retried every interval; it is alerted once, and again
+    // only when it changes.
+    let mut alerted: Option<String> = None;
     loop {
         if let Err(error) = checkout.pull() {
             eprintln!("error: {error:#}");
@@ -108,8 +127,16 @@ pub fn forever(compose: &Compose, checkout: &Checkout, settings: &Settings) -> a
                     Ok(()) => {
                         eprintln!("Deployed {head}");
                         deployed = Some(head);
+                        alerted = None;
                     }
-                    Err(error) => eprintln!("error: deploying {head}: {error:#}"),
+                    Err(error) => {
+                        let message = format!("deploying {head}: {error:#}");
+                        eprintln!("error: {message}");
+                        if alerted.as_ref() != Some(&message) {
+                            alert::send(settings.alert_url.as_deref(), &message);
+                            alerted = Some(message);
+                        }
+                    }
                 }
             }
             Ok(_) => {}
@@ -120,6 +147,14 @@ pub fn forever(compose: &Compose, checkout: &Checkout, settings: &Settings) -> a
 }
 
 fn deploy(compose: &Compose, settings: &Settings) -> anyhow::Result<()> {
+    // Before anything changes, so a .env missing a variable keeps the old
+    // containers serving.
+    env_schema::check_files(
+        &compose.dir().join(ENV_SCHEMA),
+        &compose.dir().join(".env"),
+        settings.environment,
+        Scope::Everything,
+    )?;
     let plan = plan(&compose.services()?);
 
     // Pull first, so a missing image fails the deploy before anything
@@ -178,6 +213,14 @@ fn deploy(compose: &Compose, settings: &Settings) -> anyhow::Result<()> {
         compose.run(&args)?;
     }
 
+    // What visitors get, on the stacks they see. The deployer is replaced
+    // even when this fails, and the replacement checks again.
+    let smoke = if settings.environment.needs_features() && plan.rolled.iter().any(|s| s == SITE) {
+        smoke::check(smoke::SITE)
+    } else {
+        Ok(())
+    };
+
     if plan.deployer && rollout::needs_roll(compose, DEPLOYER)? {
         eprintln!("The deployer's config changed; replacing it");
         compose.run([
@@ -189,7 +232,7 @@ fn deploy(compose: &Compose, settings: &Settings) -> anyhow::Result<()> {
             "replace-deployer",
         ])?;
     }
-    Ok(())
+    smoke
 }
 
 /// Whether the seed data's image differs from the one its last run used, or

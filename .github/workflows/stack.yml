@@ -107,6 +107,12 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # Every variable .env.example documents is in env-schema.txt, which
+      # parses, so the deploy gate knows each one.
+      - name: Check env-schema.txt against .env.example
+        env:
+          IMAGE: ghcr.io/madgrades/stack-tools:sha-${{ github.event.pull_request.head.sha || github.sha }}
+        run: docker run --rm -v "$PWD:/w:ro" -w /w "$IMAGE" check-env --env-file .env.example --names-only
       # Caddy, the split decider and stand-ins for both variants, end to end.
       - name: Test the split
         env:

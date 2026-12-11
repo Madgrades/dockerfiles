@@ -8,6 +8,8 @@ services:
   # Runs only once production's COMPOSE_PROFILES has site.
   site:
     image: ghcr.io/madgrades/site-v2:sha-691addb4aba817c01c98ce8085300e2bcfe9c0ec@sha256:09dea54bdf2814fe980db4932a2bfa557bb99791fcf8d63269db4754b5693043
+    environment:
+      MADGRADES_ENV: production
   # The v2 rollout on madgrades.com: the share of visitors who get the new
   # variant (0 to 100), and ROLLOUT_FORCE: classic to send everyone to the
   # classic one. madgrades.com's docs/DEPLOYMENT.md has the ramp and its
@@ -16,3 +18,8 @@ services:
     environment:
       ROLLOUT_NEW_PERCENT: "1"
       ROLLOUT_FORCE: "classic"
+  # Requires the feature variables in .env and checks the site after each
+  # deploy (env-schema.txt, stack-tools/src/smoke.rs).
+  deployer:
+    environment:
+      MADGRADES_ENV: production

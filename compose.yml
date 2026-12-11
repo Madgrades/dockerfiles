@@ -176,9 +176,13 @@ services:
     volumes:
       - .:${PWD}
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    # MADGRADES_ENV, pinned in compose.<environment>.yml, makes it require
+    # the feature variables in .env (env-schema.txt) and check the site
+    # after each deploy.
     environment:
       MADGRADES_DEPLOY_INTERVAL: ${MADGRADES_DEPLOY_INTERVAL:-300}
       MADGRADES_ROLLOUT_TIMEOUT: ${MADGRADES_ROLLOUT_TIMEOUT:-300}
+      MADGRADES_ALERT_URL: ${MADGRADES_ALERT_URL:-}
     mem_limit: 128m
 
   # Raises the host's initial TCP congestion and receive windows on its

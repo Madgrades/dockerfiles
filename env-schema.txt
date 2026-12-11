@@ -1,0 +1,92 @@
+# Every variable a host's .env may define: its class, and when it applies.
+# The deployer checks .env against this before every deploy and keeps the
+# old containers when it fails (stack-tools/src/env_schema.rs); run the same
+# check by hand with `docker compose exec deployer madgrades-stack check-env`.
+# It prints names only, never values.
+#
+#   NAME  CLASS  [WHEN]
+#
+# CLASS:
+#   required  set and not empty wherever WHEN holds.
+#   feature   the same, but only in beta and production (MADGRADES_ENV,
+#             pinned in compose.<environment>.yml): without it a page
+#             quietly degrades, such as the site's uptime badge reading
+#             Unknown.
+#   optional  has a default or is off on purpose.
+# WHEN: always (the default), profile:NAME (in COMPOSE_PROFILES),
+#   layer:FILE (in COMPOSE_FILE) or VAR=VALUE.
+#
+# Beta and production are checked against this one list, so a variable in
+# one .env and not here fails that deploy until it is listed, and listing
+# it as required or feature makes the other environment set it too. The
+# differences allowed between them are the optional entries and the
+# conditions. madgrades.com's docs/DEPLOYMENT.md, "Configuration", lists
+# what each variable does in the site and api-v2.
+
+# The stack
+COMPOSE_PROJECT_NAME            required
+COMPOSE_FILE                    required
+COMPOSE_PROFILES                required
+DOCKER_SOCKET                   optional
+
+# Caddy
+MADGRADES_API_HOST              required  MADGRADES_API_V2_CONFIG=public
+MADGRADES_SITE_HOST             optional  # the site's host, or MADGRADES_SPLIT_HOST
+MADGRADES_SITE_NOINDEX          optional
+MADGRADES_REDIRECT_HOST         optional
+MADGRADES_REDIRECT_TO           optional
+MADGRADES_EDGE_PEERS            required
+MADGRADES_VISITOR_IP_HEADER     optional
+MADGRADES_HTTP_PORT             optional  # unused behind another proxy
+MADGRADES_EDGE_NETWORK          required  layer:compose.edge-network.yml
+MADGRADES_EDGE_ALIAS            optional
+MADGRADES_FRONT_PROXIES         required  layer:compose.edge-network.yml
+
+# The v2 rollout
+MADGRADES_SPLIT_HOST            required  profile:split
+MADGRADES_V1_ORIGIN             required  profile:split
+
+# api-v2
+MADGRADES_API_V2_CONFIG         required
+MADGRADES_GITHUB_CLIENT_SECRET  required  MADGRADES_API_V2_CONFIG=public
+MADGRADES_COOKIE_KEY            required  MADGRADES_API_V2_CONFIG=public
+MADGRADES_GITHUB_TOKEN          optional  # a higher GitHub rate limit only
+# Our checks' own rate-limit bucket. Beta has it, production doesn't yet;
+# optional until production's checks need it (madgrades.com#670).
+MADGRADES_CHECK_KEY             optional
+API_V2_DATA_VOLUME_NAME         optional
+
+# site-v2
+SITE_KEY                        required  profile:site
+UPTIME_ROBOT_API_KEY            feature   profile:site
+GA4_ID                          optional  # compose.yml defaults to production's
+SNOWFALL_DEFAULT_ON             optional
+
+# v1
+SECRET_KEY_BASE                 required  profile:v1
+GITHUB_KEY                      required  profile:v1
+GITHUB_SECRET                   required  profile:v1
+MYSQL_DATABASE                  required  profile:v1
+MYSQL_USER                      required  profile:v1
+MYSQL_PASSWORD                  required  profile:v1
+MYSQL_ROOT_PASSWORD             required  profile:v1
+MYSQL_DATA_VOLUME_NAME          optional
+ELASTICSEARCH_DATA_VOLUME_NAME  optional
+SEED_DATA_VOLUME_NAME           optional
+
+# The deployer and the route tuner
+MADGRADES_DEPLOY_INTERVAL       optional
+MADGRADES_ROLLOUT_TIMEOUT       optional
+MADGRADES_ALERT_URL             optional  # where failed deploys are posted
+MADGRADES_INITCWND              optional
+
+# Resource limits
+API_V2_CPUS                     optional
+API_V2_MEM_LIMIT                optional
+SITE_CPUS                       optional
+SITE_MEM_LIMIT                  optional
+CADDY_MEM_LIMIT                 optional
+API_V1_MEM_LIMIT                optional
+SEED_MEM_LIMIT                  optional
+DATABASE_MEM_LIMIT              optional
+ELASTICSEARCH_MEM_LIMIT         optional

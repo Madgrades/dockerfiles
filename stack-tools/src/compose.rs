@@ -3,7 +3,7 @@
 
 use std::{
     ffi::OsStr,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -17,6 +17,11 @@ pub struct Compose {
 impl Compose {
     pub fn new(dir: PathBuf) -> Self {
         Self { dir }
+    }
+
+    /// The checkout, with compose.yml and .env.
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 
     /// `docker compose` in the project's directory. `PWD` is set to it too,
