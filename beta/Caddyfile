@@ -8,6 +8,9 @@ http://beta.madgrades.com {
 	# Search engines are asked not to index it, so it doesn't compete with
 	# madgrades.com.
 	header X-Robots-Tag "noindex, nofollow"
+	# Compress here, so Cloudflare pulls about 130 KB of a course page from
+	# this host instead of its 870 KB of raw HTML before it can answer.
+	encode zstd gzip
 	handle @cloudflare {
 		reverse_proxy madgrades-beta-site:8080 {
 			header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
