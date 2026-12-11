@@ -1,0 +1,9 @@
+[Unit]
+Description=Keep the larger initial TCP window after DHCP renewals
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
