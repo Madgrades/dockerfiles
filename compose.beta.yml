@@ -11,7 +11,7 @@ services:
   api-v2:
     image: ghcr.io/madgrades/api-v2:sha-de2989bc150d479764f8c50242aea9a8d6ec9ce5@sha256:ad2cac71112cf7a436f2d80e6d5ae97283766ecb973d347bcf9703329cb564cd
   site:
-    image: ghcr.io/madgrades/site-v2:sha-04516a1ef68d5aa71407faf4ba2604810aa42a69@sha256:3ce8e6c4da1b6f63f66c31c08d469e242090dd3b559291164771844fb6256591
+    image: ghcr.io/madgrades/site-v2:sha-fbabe52db5b1ea8e94f44b8d0627e3127722811f@sha256:ac5a1b88f07790ce282e36d8a66b7a1c986f1a99d6f3dfd2b0ac1f5d6907604f
     environment:
       MADGRADES_ENV: beta
   # Requires the feature variables in .env and checks the site after each
