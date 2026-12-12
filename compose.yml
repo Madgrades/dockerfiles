@@ -262,7 +262,7 @@ services:
   # v1's one-off jobs, which the deployer runs (v1-jobs profile).
   fetch-seed-data:
     profiles: [v1-jobs]
-    image: ghcr.io/madgrades/uw-madison-pdf-archive:latest@sha256:8083fea473328739ada589d20aa619757876e6b256bd06837e0f0a25f1fc96b1
+    image: ghcr.io/madgrades/uw-madison-pdf-archive:latest@sha256:afdf20f203036163790537e30fa990ab199016e393374d627900f0a025d69c6f
     labels:
       com.centurylinklabs.watchtower.enable: "false"
     volumes:
