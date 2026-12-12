@@ -6,7 +6,8 @@ Reads the JSON lines Caddy writes for MADGRADES_SPLIT_HOST (caddy/Caddyfile,
 rates, the upstream's p50, p75 and p95 time, requests per visitor, the share
 of new-variant visitors who chose classic afterwards, and a sample ratio
 mismatch check on randomly assigned visitors against the share they were
-assigned at. The log stays on the host; run this there:
+assigned at. Requests for v2-only paths (reason v2_only) appear only in the
+table of reasons. The log stays on the host; run this there:
 
     docker compose exec -T caddy sh -c 'cat /data/logs/split*.log' \\
       | scripts/rollout/report --since 2026-12-20T00:00 --new-percent 1
@@ -35,6 +36,10 @@ VARIANTS = ("classic", "new")
 # How a new-variant visitor got there: randomly assigned, or opted in
 # (?variant=new, which the beta's redirect adds).
 COHORTS = (("bucket", "randomly assigned"), ("choice", "opted in"))
+# Paths only v2 has, sent there whatever the visitor's variant, mostly for
+# classic visitors and crawlers: in the reasons table, not in a variant's
+# numbers or visitors.
+V2_ONLY = "v2_only"
 
 
 @dataclass
@@ -148,6 +153,9 @@ def variant_stats(requests: list[Request]):
     }
     reasons: dict[tuple[str, str], int] = defaultdict(int)
     for r in requests:
+        reasons[(r.variant, r.reason)] += 1
+        if r.reason == V2_ONLY:
+            continue
         row = stats[r.variant]
         row["requests"] += 1
         if 500 <= r.status < 600:
@@ -158,7 +166,6 @@ def variant_stats(requests: list[Request]):
             row["upstream"].append(r.upstream_ms)
         if r.visitor:
             row["visitors"].add(r.visitor)
-        reasons[(r.variant, r.reason)] += 1
     return stats, reasons
 
 
@@ -177,7 +184,7 @@ def opt_outs(requests: list[Request]) -> dict[str, tuple[int, int]]:
     then served classic by choice) after that."""
     first_new: dict[str, Request] = {}
     for r in sorted(requests, key=lambda r: r.ts):
-        if r.visitor and r.variant == "new" and r.visitor not in first_new:
+        if r.visitor and r.variant == "new" and r.reason != V2_ONLY and r.visitor not in first_new:
             first_new[r.visitor] = r
     left: set[str] = set()
     for r in requests:
@@ -222,8 +229,9 @@ def report(lines, since: float | None, until: float | None, new_percent: float) 
         lambda s: f"{s['requests'] / len(s['visitors']):.1f}" if s["visitors"] else "n/a",
     )
     out += ["", "why each request got its variant:"]
+    all_requests = sum(reasons.values())
     for (variant, reason), count in sorted(reasons.items()):
-        out.append(f"  {variant:8} {reason:12} {pct(count, total)}")
+        out.append(f"  {variant:8} {reason:12} {pct(count, all_requests)}")
     out += ["", "new-variant visitors who chose classic afterwards:"]
     left_new = opt_outs(requests)
     for reason, label in COHORTS:

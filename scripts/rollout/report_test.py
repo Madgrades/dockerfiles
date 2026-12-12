@@ -95,6 +95,22 @@ class SampleRatio(unittest.TestCase):
         self.assertEqual(report.bucketed_visitors(kept), {"classic": {A}, "new": {B}})
 
 
+class V2OnlyPaths(unittest.TestCase):
+    def test_count_only_in_the_reasons_table(self):
+        lines = [
+            line(1, variant="classic", visitor=A),
+            line(2, uri="/og/x.png", reason="v2_only", visitor=A),
+            line(1, uri="/og/y.png", reason="v2_only", visitor=B),
+            line(3, visitor=B),
+        ]
+        kept, _, _, _ = report.summarize(lines, None, None)
+        stats, reasons = report.variant_stats(kept)
+        self.assertEqual(stats["new"]["visitors"], {B})
+        self.assertEqual(stats["new"]["requests"], 1)
+        self.assertEqual(reasons[("new", "v2_only")], 2)
+        self.assertEqual(report.opt_outs(kept), {"bucket": (1, 0), "choice": (0, 0)})
+
+
 class Report(unittest.TestCase):
     def test_prints_every_section(self):
         text = report.report([line(1, visitor=A, page="yes"), line(2, visitor=B, check="yes")], None, None, 10)
