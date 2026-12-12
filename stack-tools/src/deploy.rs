@@ -148,8 +148,11 @@ pub fn forever(compose: &Compose, checkout: &Checkout, settings: &Settings) -> a
 }
 
 fn deploy(compose: &Compose, settings: &Settings, head: &str) -> anyhow::Result<()> {
-    // A rollback holds only until main pins something else.
-    rollback::clear_unless_at(compose.dir(), head)?;
+    // A rollback holds until main pins another site image.
+    if rollback::active(compose.dir()) {
+        let pinned = compose.pinned_image(SITE, SITE)?;
+        rollback::clear_unless_pinned(compose.dir(), &pinned)?;
+    }
     // Before anything changes, so a .env missing a variable keeps the old
     // containers serving.
     env_schema::check_files(
@@ -196,10 +199,12 @@ fn deploy(compose: &Compose, settings: &Settings, head: &str) -> anyhow::Result<
 
     let mut api_v2_changed = false;
     // The site's image before and after, when this deploy changed it on a
-    // stack visitors see, for the watch and its rollback.
+    // stack visitors see, for the watch and its rollback. Not while a
+    // rollback is in place: that change is the rollback itself.
     let mut site_change: Option<(String, String)> = None;
+    let watching = settings.environment.needs_features() && !rollback::active(compose.dir());
     for service in &plan.rolled {
-        let before = if service == SITE && settings.environment.needs_features() {
+        let before = if service == SITE && watching {
             running_image(compose, SITE)?
         } else {
             None

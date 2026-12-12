@@ -2,11 +2,11 @@
 //! failed (src/watch.rs), until main pins another.
 //!
 //! The deployer writes `compose.rollback.yml` (gitignored) beside the
-//! checkout's own files, naming the previous image for the site and the
-//! commit it was written at, and adds it to every `docker compose` it runs
-//! (src/compose.rs). So the rollback survives a restart of the deployer, and
-//! it is dropped as soon as the checkout moves to another commit, which is
-//! main's pin of a fixed or the previous image.
+//! checkout's own files, naming the previous image for the site and the bad
+//! one it replaces, and adds it to every `docker compose` it runs
+//! (src/compose.rs). So the rollback survives a restart of the deployer and
+//! commits that change something else, and it is dropped as soon as main
+//! pins another site image: a fix, or the previous image again.
 
 use std::path::Path;
 
@@ -15,27 +15,32 @@ use anyhow::{Context, bail};
 /// The override's name, in the checkout.
 pub const FILE: &str = "compose.rollback.yml";
 
-const HEAD_PREFIX: &str = "# head: ";
+const BAD_PREFIX: &str = "# bad: ";
 
-/// The override for a rollback at commit `head` from `bad` to `previous`.
+/// The override for a rollback from `bad`, deployed at commit `head`, to
+/// `previous`.
 pub fn render(head: &str, bad: &str, previous: &str, reason: &str) -> String {
     // The reason is one comment line; it names services and numbers only.
     let reason = reason.replace('\n', " ");
     format!(
         "# Written by the deployer: the site's watch after deploying {head} failed\n\
-         # ({reason}), so the site runs the image it replaced instead of\n\
-         # {bad}\n\
-         # until the checkout moves on. Removed then, by the deployer.\n\
-         {HEAD_PREFIX}{head}\n\
+         # ({reason}), so the site runs the image it replaced until main pins\n\
+         # another than the one below. Removed then, by the deployer.\n\
+         {BAD_PREFIX}{bad}\n\
          services:\n  site:\n    image: {previous}\n"
     )
 }
 
-/// The commit an override was written at.
-pub fn head_of(text: &str) -> Option<&str> {
+/// The bad image an override replaces.
+pub fn bad_of(text: &str) -> Option<&str> {
     text.lines()
-        .find_map(|line| line.strip_prefix(HEAD_PREFIX))
+        .find_map(|line| line.strip_prefix(BAD_PREFIX))
         .map(str::trim)
+}
+
+/// Whether a rollback is in place.
+pub fn active(dir: &Path) -> bool {
+    dir.join(FILE).exists()
 }
 
 /// Whether `image` can go into the override as is: a pinned reference, so
@@ -51,18 +56,18 @@ pub fn check_image(image: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Removes an override written at a commit other than `head`, so a new
-/// commit deploys exactly what it pins.
-pub fn clear_unless_at(dir: &Path, head: &str) -> anyhow::Result<()> {
+/// Removes the override once main pins a site image other than the bad
+/// one, `pinned` being the image the checkout's own files name.
+pub fn clear_unless_pinned(dir: &Path, pinned: &str) -> anyhow::Result<()> {
     let path = dir.join(FILE);
     let Ok(text) = std::fs::read_to_string(&path) else {
         return Ok(());
     };
-    if head_of(&text) == Some(head) {
-        eprintln!("Keeping the rollback in {FILE}, written at {head}");
+    if bad_of(&text) == Some(pinned) {
+        eprintln!("Keeping the rollback in {FILE}: main still pins {pinned}");
         return Ok(());
     }
-    eprintln!("The checkout moved on; removing {FILE}");
+    eprintln!("Main pins another site image; removing {FILE}");
     std::fs::remove_file(&path).with_context(|| format!("could not remove {}", path.display()))
 }
 
@@ -98,7 +103,7 @@ mod tests {
             PREVIOUS,
             "a\nb",
         );
-        assert_eq!(head_of(&text), Some("abc123"));
+        assert_eq!(bad_of(&text), Some("ghcr.io/madgrades/site-v2:sha-cccc"));
         assert!(text.ends_with(&format!("services:\n  site:\n    image: {PREVIOUS}\n")));
         assert!(text.contains("(a b)"));
     }
@@ -111,7 +116,7 @@ mod tests {
     }
 
     #[test]
-    fn clears_an_override_from_another_commit() {
+    fn clears_the_override_once_main_pins_another_image() {
         let dir = std::env::temp_dir().join(format!("rollback-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         write(&dir, &render("old", "bad", PREVIOUS, "why")).unwrap();
@@ -119,10 +124,11 @@ mod tests {
             compose_file(&dir, Some("compose.yml:compose.production.yml")).as_deref(),
             Some("compose.yml:compose.production.yml:compose.rollback.yml")
         );
-        clear_unless_at(&dir, "old").unwrap();
-        assert!(dir.join(FILE).exists());
-        clear_unless_at(&dir, "new").unwrap();
-        assert!(!dir.join(FILE).exists());
+        assert!(active(&dir));
+        clear_unless_pinned(&dir, "bad").unwrap();
+        assert!(active(&dir));
+        clear_unless_pinned(&dir, "fixed").unwrap();
+        assert!(!active(&dir));
         assert_eq!(compose_file(&dir, None), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }

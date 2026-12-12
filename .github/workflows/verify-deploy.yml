@@ -18,8 +18,12 @@ concurrency:
   group: verify-deploy-${{ github.sha }}
 jobs:
   verify:
-    name: Site stays live
+    name: Site stays live (${{ matrix.env }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [beta, production]
     timeout-minutes: 45
     steps:
       # The madgrades-automator app, so a rollback PR runs its checks and
@@ -39,4 +43,5 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           ISSUE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: scripts/verify-deploy "$GITHUB_SHA"
+          ENV: ${{ matrix.env }}
+        run: scripts/verify-deploy "$GITHUB_SHA" "$ENV"

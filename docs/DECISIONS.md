@@ -105,7 +105,8 @@ and it merges itself (README.md, "Continuous deployment").
   `GITHUB_TOKEN` runs no checks and so could never auto-merge.
 - The watch runs in the deployer, the only place that sees the site from
   inside the stack and Caddy's split log, which stays on the host. It
-  rolls back locally at once, through a gitignored Compose override, since
+  rolls back locally at once, through a gitignored Compose override held
+  until main pins another site image, since
   GitHub has no access to a host and a host has no write access to GitHub.
 - GitHub learns of a rollback from the footer revision the live sites
   show, which is public: `Verify deploy` re-pins the previous image and

@@ -6,13 +6,15 @@
 #
 #   scripts/pin-site-v2 ghcr.io/madgrades/site-v2:sha-<commit>@sha256:<digest> <commit>
 #
-# It pins only a commit newer than the one pinned now, so a run that
-# finishes late never goes back, and closes the open pin PRs it supersedes.
+# It pins only a commit newer than the one pinned now and than every open
+# automatic pin, so a run that finishes late never goes back, and closes the
+# open automatic pins and rollbacks it supersedes, which would conflict.
 set -euo pipefail
 
 image=$1 sha=$2
 files=(compose.beta.yml compose.production.yml)
 prefix=auto-pin-site-v2-
+rollback_prefix=auto-rollback-site-v2-
 pattern='^( *image: )ghcr\.io/madgrades/site-v2:[^ ]*$'
 
 [[ $image =~ ^ghcr\.io/madgrades/site-v2:sha-$sha@sha256:[0-9a-f]{64}$ ]] \
@@ -30,13 +32,25 @@ if [[ $status != ahead ]]; then
   exit 0
 fi
 
+# Open automatic pins, by branch name (the prefix and the full commit).
+open_pins=$(gh pr list --repo Madgrades/dockerfiles --state open --json headRefName \
+  --jq ".[].headRefName | select(startswith(\"$prefix\"))")
+for other in $open_pins; do
+  other_sha=${other#"$prefix"}
+  [[ $other_sha == "$sha" ]] && continue
+  if [[ $(gh api "repos/Madgrades/madgrades.com/compare/$sha...$other_sha" --jq .status) == ahead ]]; then
+    echo "the open pin $other is newer than $sha; leaving it"
+    exit 0
+  fi
+done
+
 for file in "${files[@]}"; do
   [[ $(grep -cE "$pattern" "$file") == 1 ]] || { echo "$file has no single site-v2 pin" >&2; exit 1; }
   sed -i -E "s|$pattern|\\1$image|" "$file"
 done
 
 short=${sha:0:7}
-branch=$prefix$short
+branch=$prefix$sha
 git switch -c "$branch"
 git -c user.name='madgrades-automator[bot]' \
   -c user.email='245972076+madgrades-automator[bot]@users.noreply.github.com' \
@@ -46,10 +60,10 @@ end-to-end suite and image boot. Opened by madgrades.com's v2 workflow
 turns unready or its 5xx rate passes 0.5% in the 10 minutes after." -- "${files[@]}"
 git push -q --force origin "$branch"
 
-# Older automatic pins would conflict with this one, or merge after it and
-# go back.
+# Older automatic pins, and rollbacks of older pins, would conflict with
+# this one or merge after it and go back.
 gh pr list --repo Madgrades/dockerfiles --state open --json number,headRefName \
-  --jq ".[] | select(.headRefName | startswith(\"$prefix\")) | select(.headRefName != \"$branch\") | .number" \
+  --jq ".[] | select(.headRefName | startswith(\"$prefix\") or startswith(\"$rollback_prefix\")) | select(.headRefName != \"$branch\") | .number" \
   | while read -r number; do
       gh pr close "$number" --repo Madgrades/dockerfiles --delete-branch \
         --comment "Superseded by the pin of site-v2 $short."

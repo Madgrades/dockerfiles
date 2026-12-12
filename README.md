@@ -110,7 +110,8 @@ GitHub needs no access to any host.
    `scripts/pin-site-v2` here with the madgrades-automator app's token: a
    PR pinning the new image in `compose.beta.yml` and
    `compose.production.yml`, with auto-merge on. It pins only a commit newer
-   than the pinned one and closes the older automatic pins it supersedes.
+   than the pinned one and than every open automatic pin, and closes the
+   older automatic pins and rollbacks it supersedes.
 2. A PR that only moves image pins skips the stack-tools build and the
    split tests (`Changes` in `.github/workflows/stack.yml`), so its required
    checks pass in about a minute and it merges itself.
@@ -124,16 +125,19 @@ GitHub needs no access to any host.
    fail it.
 5. **Rollback.** A failed watch puts the site back on the image it
    replaced at once, through `compose.rollback.yml` (gitignored, which the
-   deployer adds to every Compose command until the checkout moves to
-   another commit), and alerts `MADGRADES_ALERT_URL`
-   (`stack-tools/src/rollback.rs`). Run `docker compose` by hand on a host
-   with `COMPOSE_FILE` including it while it exists, or the bad image comes
-   back.
+   deployer adds to every Compose command until main pins another site
+   image), and alerts `MADGRADES_ALERT_URL` (`stack-tools/src/rollback.rs`).
+   Run `docker compose` by hand on a host with `COMPOSE_FILE` including it
+   while it exists, or the bad image comes back. A deployer restarted during
+   a watch doesn't resume it. The new variant's 502 to 504 answers are
+   served by classic instead, so the 5xx rate sees the site's own 500s;
+   `/readyz` catches a site that stopped answering.
 6. **Back in git.** `Verify deploy` (`scripts/verify-deploy`) follows each
-   site-v2 pin on `main` to the live sites' footer revision. If a site never
-   shows the pinned commit within 20 minutes, or shows the previous one
-   again after it went live, it opens a PR pinning the previous image there
-   (auto-merge on) and an issue, so `main` says what runs.
+   site-v2 pin on `main` to each live site's footer revision. If a site
+   never shows the pinned commit within 20 minutes, or shows another one in
+   three reads in a row after it went live, it opens a PR pinning the
+   previous image there (auto-merge on; none when an open automatic pin
+   already supersedes it) and an issue, so `main` says what runs.
 
 From a merge on madgrades.com to live: main's `v2` run (about 10 to 12
 minutes), the pin PR (about 1), then the deployer's next pull (up to
