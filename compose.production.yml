@@ -4,7 +4,7 @@
 # that change.
 services:
   api-v2:
-    image: ghcr.io/madgrades/api-v2:sha-da0ceb80b11bf2db7a893f3f6937392564970757@sha256:ad74bc040177d28f8bfcd05b6233c4a5c5ff7a9cc9872363e7f27afe44dad3a2
+    image: ghcr.io/madgrades/api-v2:sha-7ad36cf6e7da761195f2df9437119b87a95580c9@sha256:5c7bc5e093cfaa7ca4374ccdecfdb45736ca173de44a38911a61dae8cc31b706
   # Runs only once production's COMPOSE_PROFILES has site.
   site:
     image: ghcr.io/madgrades/site-v2:sha-806e13b1c361fd0eb2a865d813017daa9d15547d@sha256:b4c9cd7e0dffc1d918d9e4a691aa66cc28b47163dbdc555c6901f75a85ec3c3d
