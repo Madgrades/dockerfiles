@@ -4,6 +4,11 @@
 //! fails, the deployer puts the site back on the image it replaced
 //! (src/rollback.rs), so a bad automatic pin is undone without anyone
 //! watching.
+//!
+//! The deployer deploys nothing else while it watches, so when main pins a
+//! newer site image the watch ends early, as a pass, and the newer image
+//! gets its own watch. It ends early only after a tick whose checks passed:
+//! a failing watch always rolls back.
 
 use std::{
     thread::sleep,
@@ -157,10 +162,24 @@ impl<'a> SplitLog<'a> {
     }
 }
 
+/// How a watch that found no reason to roll back ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// The site stayed healthy for [`LENGTH`].
+    Passed,
+    /// Main pins a newer site image, which gets its own watch.
+    Superseded,
+}
+
 /// Checks the site every [`EVERY`] for [`LENGTH`], and the new variant's
 /// 5xx rate too when `split` (production during the rollout). Fails with
-/// the first reason to roll back.
-pub fn watch(compose: &Compose, split: bool) -> anyhow::Result<()> {
+/// the first reason to roll back; ends early once `superseded` says main
+/// pins a newer site image.
+pub fn watch(
+    compose: &Compose,
+    split: bool,
+    superseded: &dyn Fn() -> bool,
+) -> anyhow::Result<Ended> {
     eprintln!("Watching the site for {LENGTH:?}");
     let log = if split {
         Some(SplitLog::open(compose)?)
@@ -182,7 +201,14 @@ pub fn watch(compose: &Compose, split: bool) -> anyhow::Result<()> {
         }
         if started.elapsed() >= LENGTH {
             eprintln!("Watch passed: the site stayed ready for {LENGTH:?}");
-            return Ok(());
+            return Ok(Ended::Passed);
+        }
+        if superseded() {
+            eprintln!(
+                "Watch ended after {:?}: main pins a newer site image, which gets its own watch",
+                started.elapsed()
+            );
+            return Ok(Ended::Superseded);
         }
     }
 }

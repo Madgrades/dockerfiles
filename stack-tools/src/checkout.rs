@@ -77,6 +77,32 @@ impl Checkout {
         Ok(())
     }
 
+    /// Fetches the upstream branch without changing the checkout.
+    pub fn fetch(&self) -> anyhow::Result<()> {
+        let status = self
+            .git()
+            .args(["fetch", "--quiet"])
+            .status()
+            .context("could not run git fetch")?;
+        if !status.success() {
+            bail!("git fetch failed: {status}");
+        }
+        Ok(())
+    }
+
+    /// The text of `path` at `rev`, such as `@{u}` for the upstream branch.
+    pub fn show(&self, rev: &str, path: &str) -> anyhow::Result<String> {
+        let out = self
+            .git()
+            .args(["show", &format!("{rev}:{path}")])
+            .output()
+            .context("could not run git show")?;
+        if !out.status.success() {
+            bail!("git show {rev}:{path} failed: {}", out.status);
+        }
+        String::from_utf8(out.stdout).with_context(|| format!("{path} at {rev} isn't UTF-8"))
+    }
+
     /// The commit the checkout is at.
     pub fn head(&self) -> anyhow::Result<String> {
         let out = self
