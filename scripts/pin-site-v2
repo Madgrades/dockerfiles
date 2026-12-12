@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Opens a PR pinning a site-v2 image on the beta and production, with
+# auto-merge on, from a checkout of this repo (README.md, "Continuous
+# deployment"). madgrades.com's v2 workflow runs it once main's checks pass;
+# GH_TOKEN must be able to push here and open pull requests.
+#
+#   scripts/pin-site-v2 ghcr.io/madgrades/site-v2:sha-<commit>@sha256:<digest> <commit>
+#
+# It pins only a commit newer than the one pinned now, so a run that
+# finishes late never goes back, and closes the open pin PRs it supersedes.
+set -euo pipefail
+
+image=$1 sha=$2
+files=(compose.beta.yml compose.production.yml)
+prefix=auto-pin-site-v2-
+pattern='^( *image: )ghcr\.io/madgrades/site-v2:[^ ]*$'
+
+[[ $image =~ ^ghcr\.io/madgrades/site-v2:sha-$sha@sha256:[0-9a-f]{64}$ ]] \
+  || { echo "not a site-v2 image for $sha: $image" >&2; exit 1; }
+
+pinned=$(sed -nE 's/^ *image: ghcr\.io\/madgrades\/site-v2:sha-([0-9a-f]{40})@.*/\1/p' compose.production.yml)
+if [[ $pinned == "$sha" ]]; then
+  echo "site-v2 $sha is already pinned"
+  exit 0
+fi
+# ahead: $sha descends from the pinned commit. behind or diverged: skip.
+status=$(gh api "repos/Madgrades/madgrades.com/compare/$pinned...$sha" --jq .status)
+if [[ $status != ahead ]]; then
+  echo "site-v2 $sha is $status of the pinned $pinned; leaving the pin"
+  exit 0
+fi
+
+for file in "${files[@]}"; do
+  [[ $(grep -cE "$pattern" "$file") == 1 ]] || { echo "$file has no single site-v2 pin" >&2; exit 1; }
+  sed -i -E "s|$pattern|\\1$image|" "$file"
+done
+
+short=${sha:0:7}
+branch=$prefix$short
+git switch -c "$branch"
+git -c user.name='madgrades-automator[bot]' \
+  -c user.email='245972076+madgrades-automator[bot]@users.noreply.github.com' \
+  commit -q -m "Pin site-v2 $short on the beta and production" -m "Deploys Madgrades/madgrades.com@$sha, which passed main's checks,
+end-to-end suite and image boot. Opened by madgrades.com's v2 workflow
+(continuous deployment); the deployer rolls it back by itself if the site
+turns unready or its 5xx rate passes 0.5% in the 10 minutes after." -- "${files[@]}"
+git push -q --force origin "$branch"
+
+# Older automatic pins would conflict with this one, or merge after it and
+# go back.
+gh pr list --repo Madgrades/dockerfiles --state open --json number,headRefName \
+  --jq ".[] | select(.headRefName | startswith(\"$prefix\")) | select(.headRefName != \"$branch\") | .number" \
+  | while read -r number; do
+      gh pr close "$number" --repo Madgrades/dockerfiles --delete-branch \
+        --comment "Superseded by the pin of site-v2 $short."
+    done
+
+url=$(gh pr list --repo Madgrades/dockerfiles --head "$branch" --state open --json url --jq '.[0].url')
+if [[ -z $url ]]; then
+  url=$(gh pr create --repo Madgrades/dockerfiles --base main --head "$branch" \
+    --title "Pin site-v2 $short on the beta and production" \
+    --body "Deploys [Madgrades/madgrades.com@$short](https://github.com/Madgrades/madgrades.com/commit/$sha) (from $pinned), which passed main's checks, end-to-end suite and image boot.
+
+Opened by madgrades.com's v2 workflow; merges itself once this repo's checks pass. Changes: https://github.com/Madgrades/madgrades.com/compare/$pinned...$sha")
+fi
+gh pr merge "$url" --auto --squash --delete-branch
+echo "Pinned site-v2 $short: $url"

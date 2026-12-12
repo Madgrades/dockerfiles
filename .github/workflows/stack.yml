@@ -14,6 +14,40 @@ concurrency:
   group: stack-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  # A pull request that only moves api-v2 or site-v2 pins, as the automatic
+  # pins from madgrades.com do, changes nothing the image build or the
+  # split tests cover, so those jobs pass at once and a pin merges in about
+  # a minute. Compose config still checks every environment's files.
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    outputs:
+      pins_only: ${{ steps.diff.outputs.pins_only }}
+    steps:
+      - name: Checkout code
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: diff
+        name: Whether only image pins changed
+        run: |
+          if [[ $GITHUB_EVENT_NAME != pull_request ]]; then
+            echo "pins_only=false" >>"$GITHUB_OUTPUT"; exit 0
+          fi
+          files=$(git diff --name-only HEAD^1 HEAD)
+          other=$(grep -vxE 'compose\.(beta|production)\.yml' <<<"$files" || true)
+          lines=$(git diff -U0 HEAD^1 HEAD -- compose.beta.yml compose.production.yml \
+            | grep -E '^[+-]' | grep -vE '^(\+\+\+|---) ' || true)
+          moved=$(grep -vE '^[+-] *image: ghcr\.io/madgrades/(api-v2|site-v2):sha-[0-9a-f]{40}@sha256:[0-9a-f]{64}$' <<<"$lines" || true)
+          if [[ -z $other && -n $lines && -z $moved ]]; then
+            echo "Only image pins changed"
+            echo "pins_only=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "pins_only=false" >>"$GITHUB_OUTPUT"
+          fi
+
   compose:
     name: Compose config
     runs-on: ubuntu-latest
@@ -38,6 +72,7 @@ jobs:
   stack-tools:
     name: stack-tools image
     runs-on: ubuntu-latest
+    needs: changes
     # Pushes sha-<commit> from this repo's own branches, so a PR can pin the
     # image it builds, and main from main.
     permissions:
@@ -45,14 +80,18 @@ jobs:
       packages: write
     env:
       PUSH: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+      SKIP: ${{ needs.changes.outputs.pins_only == 'true' }}
     steps:
       - name: Checkout code
+        if: env.SKIP != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Buildx
+        if: env.SKIP != 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Check (fmt, clippy, tests)
+        if: env.SKIP != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: stack-tools
@@ -60,13 +99,14 @@ jobs:
           cache-from: type=gha,scope=stack-tools
           cache-to: type=gha,mode=max,scope=stack-tools
       - name: Log in to GitHub Container Registry
-        if: env.PUSH == 'true'
+        if: env.SKIP != 'true' && env.PUSH == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Tags
+        if: env.SKIP != 'true'
         id: tags
         env:
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -79,6 +119,7 @@ jobs:
             echo EOF
           } >>"$GITHUB_OUTPUT"
       - name: Build, and push from this repo
+        if: env.SKIP != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: stack-tools
@@ -90,18 +131,22 @@ jobs:
   split:
     name: madgrades.com split
     runs-on: ubuntu-latest
-    needs: stack-tools
+    needs: [changes, stack-tools]
     # The image the stack-tools job pushed for this commit; forks push none.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    env:
+      SKIP: ${{ needs.changes.outputs.pins_only == 'true' }}
     permissions:
       contents: read
       packages: read
     steps:
       - name: Checkout code
+        if: env.SKIP != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Log in to GitHub Container Registry
+        if: env.SKIP != 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -110,19 +155,23 @@ jobs:
       # Every variable .env.example documents is in env-schema.txt, which
       # parses, so the deploy gate knows each one.
       - name: Check env-schema.txt against .env.example
+        if: env.SKIP != 'true'
         env:
           IMAGE: ghcr.io/madgrades/stack-tools:sha-${{ github.event.pull_request.head.sha || github.sha }}
         run: docker run --rm -v "$PWD:/w:ro" -w /w "$IMAGE" check-env --env-file .env.example --names-only
       - name: Test the rollout report
+        if: env.SKIP != 'true'
         run: scripts/rollout/report_test.py
       # Caddy, the split decider and stand-ins for both variants, end to end.
       - name: Test the split
+        if: env.SKIP != 'true'
         env:
           SPLIT_IMAGE: ghcr.io/madgrades/stack-tools:sha-${{ github.event.pull_request.head.sha || github.sha }}
         run: caddy/test/split_test.py
       # A site host sent to madgrades.com, as the beta is, with its staging
       # exceptions.
       - name: Test the moved site
+        if: env.SKIP != 'true'
         env:
           SPLIT_IMAGE: ghcr.io/madgrades/stack-tools:sha-${{ github.event.pull_request.head.sha || github.sha }}
         run: caddy/test/moved_test.py

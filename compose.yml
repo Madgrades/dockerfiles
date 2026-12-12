@@ -184,7 +184,7 @@ services:
     # the feature variables in .env (env-schema.txt) and check the site
     # after each deploy.
     environment:
-      MADGRADES_DEPLOY_INTERVAL: ${MADGRADES_DEPLOY_INTERVAL:-300}
+      MADGRADES_DEPLOY_INTERVAL: ${MADGRADES_DEPLOY_INTERVAL:-60}
       MADGRADES_ROLLOUT_TIMEOUT: ${MADGRADES_ROLLOUT_TIMEOUT:-300}
       MADGRADES_ALERT_URL: ${MADGRADES_ALERT_URL:-}
     mem_limit: 128m

@@ -9,6 +9,8 @@ use std::{
 
 use anyhow::{Context, bail};
 
+use crate::{env_schema::EnvFile, rollback};
+
 /// The Compose project whose files and `.env` are in `dir`.
 pub struct Compose {
     dir: PathBuf,
@@ -27,13 +29,29 @@ impl Compose {
     /// `docker compose` in the project's directory. `PWD` is set to it too,
     /// since compose.yml mounts the checkout at `${PWD}` and a process
     /// started without a shell has no `PWD` of its own.
+    ///
+    /// While a rollback is in place, `COMPOSE_FILE` adds its override to the
+    /// files `.env` names (src/rollback.rs).
     fn command(&self) -> Command {
         let mut command = Command::new("docker");
         command
             .arg("compose")
             .current_dir(&self.dir)
             .env("PWD", &self.dir);
+        if let Some(files) = self.rollback_compose_file() {
+            command.env("COMPOSE_FILE", files);
+        }
         command
+    }
+
+    fn rollback_compose_file(&self) -> Option<String> {
+        if !self.dir.join(rollback::FILE).exists() {
+            return None;
+        }
+        // A .env that doesn't parse fails the deploy's own check first.
+        let env = std::fs::read_to_string(self.dir.join(".env")).ok()?;
+        let env = EnvFile::parse(&env).ok()?;
+        rollback::compose_file(&self.dir, env.get("COMPOSE_FILE"))
     }
 
     /// Runs `docker compose ARGS`, its output going to ours, and fails when it
