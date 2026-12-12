@@ -9,6 +9,8 @@ use std::{
 
 use anyhow::{Context, bail};
 
+use crate::{env_schema::EnvFile, rollback};
+
 /// The Compose project whose files and `.env` are in `dir`.
 pub struct Compose {
     dir: PathBuf,
@@ -27,13 +29,53 @@ impl Compose {
     /// `docker compose` in the project's directory. `PWD` is set to it too,
     /// since compose.yml mounts the checkout at `${PWD}` and a process
     /// started without a shell has no `PWD` of its own.
+    ///
+    /// While a rollback is in place, `COMPOSE_FILE` adds its override to the
+    /// files `.env` names (src/rollback.rs).
     fn command(&self) -> Command {
+        let mut command = self.pinned_command();
+        if let Some(files) = self.rollback_compose_file() {
+            command.env("COMPOSE_FILE", files);
+        }
+        command
+    }
+
+    /// `docker compose` with the checkout's own files only, as main pins.
+    fn pinned_command(&self) -> Command {
         let mut command = Command::new("docker");
         command
             .arg("compose")
             .current_dir(&self.dir)
             .env("PWD", &self.dir);
         command
+    }
+
+    /// The image main pins for `service` in `profile`, without a rollback.
+    pub fn pinned_image(&self, profile: &str, service: &str) -> anyhow::Result<String> {
+        let mut command = self.pinned_command();
+        command.args(["--profile", profile, "config", "--images", service]);
+        match lines(&output(&mut command)?).as_slice() {
+            [image] => Ok(image.clone()),
+            other => bail!("expected one image for {service}, found {other:?}"),
+        }
+    }
+
+    fn rollback_compose_file(&self) -> Option<String> {
+        if !rollback::active(&self.dir) {
+            return None;
+        }
+        // A .env that doesn't parse fails the deploy's own check first.
+        let env = std::fs::read_to_string(self.dir.join(".env"))
+            .ok()
+            .and_then(|text| EnvFile::parse(&text).ok());
+        let Some(env) = env else {
+            eprintln!(
+                "warning: .env doesn't parse, so {} isn't applied",
+                rollback::FILE
+            );
+            return None;
+        };
+        rollback::compose_file(&self.dir, env.get("COMPOSE_FILE"))
     }
 
     /// Runs `docker compose ARGS`, its output going to ours, and fails when it

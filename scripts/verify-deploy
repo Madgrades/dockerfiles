@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Follows a site-v2 pin that just landed on main to the live sites, and
+# undoes it when it doesn't stay live (README.md, "Continuous deployment").
+#
+#   scripts/verify-deploy <commit on main> <beta|production>
+#
+# When the commit changed that environment's site-v2 pin: polls the revision the live site shows in its footer until it
+# is the pinned one, then for as long as the deployer's watch runs. If the
+# site never shows it, or goes back to the previous one (the deployer's own
+# rollback, stack-tools/src/rollback.rs), it opens a PR pinning the previous
+# image there, with auto-merge on, and an issue, then fails. Pushing needs
+# GH_TOKEN; the issue uses ISSUE_TOKEN.
+set -euo pipefail
+
+commit=$1 env=$2
+# The deployer's interval, a rollout, and a watch of an earlier pin it may
+# still be running; then its own 10-minute watch.
+live_within=$((20 * 60))
+watch_for=$((11 * 60))
+every=30
+# Footer reads showing another revision, in a row, that count as gone back:
+# while a rollout overlaps, a read can still reach the old container.
+gone_after=3
+pattern='^( *image: )ghcr\.io/madgrades/site-v2:[^ ]*$'
+
+pin_line() { git show "$1:$2" | grep -E "$pattern" | sed -E 's/^ *image: //'; }
+sha_of() { sed -nE 's/^ghcr\.io\/madgrades\/site-v2:sha-([0-9a-f]{40})@.*/\1/p' <<<"$1"; }
+
+# The revision in a live site's footer. Our check cookie keeps these loads
+# out of the rollout's numbers; a fresh query string misses the edge cache.
+live_revision() {
+  local url jar
+  case $1 in
+    beta) url="https://beta.madgrades.com/?staging=1&deploy-check=$RANDOM$RANDOM" ;;
+    production) url="https://madgrades.com/?variant=new&deploy-check=$RANDOM$RANDOM" ;;
+  esac
+  jar=$(mktemp)
+  curl -fsSL -m 20 -c "$jar" -b "$jar" -b 'madgrades_check=deploy-check' \
+    -H 'Accept: text/html' "$url" \
+    | grep -oE 'madgrades\.com/commit/[0-9a-f]{40}' | head -1 | cut -d/ -f3 || true
+  rm -f "$jar"
+}
+
+# Whether main still pins `image` for `file`; a newer pin supersedes this
+# check.
+still_pinned() {
+  git fetch -q origin main
+  [[ $(pin_line origin/main "$1") == "$2" ]]
+}
+
+roll_back() {
+  local file=$1 bad=$2 previous=$3 why=$4 short branch url
+  short=$(sha_of "$bad" | cut -c1-7)
+  branch=auto-rollback-site-v2-$short-$env
+  echo "::error::$env: $why"
+  if ! still_pinned "$file" "$bad"; then
+    echo "$env: main pins another image now; no rollback PR"
+    return
+  fi
+  # A newer automatic pin, such as the fix, replaces the bad one anyway;
+  # a rollback PR would conflict with it. The deployer keeps the site on
+  # the previous image until main moves on.
+  if [[ -n $(gh pr list --repo Madgrades/dockerfiles --state open --json headRefName \
+      --jq '.[].headRefName | select(startswith("auto-pin-site-v2-"))') ]]; then
+    url="none: an open automatic pin supersedes it"
+  else
+    git switch -q -C "$branch" origin/main
+    sed -i -E "s|$pattern|\\1$previous|" "$file"
+    git -c user.name='madgrades-automator[bot]' \
+      -c user.email='245972076+madgrades-automator[bot]@users.noreply.github.com' \
+      commit -q -m "Roll the $env site back from site-v2 $short" -m "$why
+
+Pins the image it ran before Madgrades/dockerfiles@$commit again.
+Opened by the deploy check (.github/workflows/verify-deploy.yml)." -- "$file"
+    git push -q --force origin "$branch"
+    url=$(gh pr create --repo Madgrades/dockerfiles --base main --head "$branch" \
+      --title "Roll the $env site back from site-v2 $short" \
+      --body "$why
+
+Pins the image the $env site ran before Madgrades/dockerfiles@$commit again. Opened by the deploy check; merges itself once this repo's checks pass.")
+    gh pr merge "$url" --auto --squash --delete-branch
+  fi
+  GH_TOKEN=$ISSUE_TOKEN gh issue create --repo Madgrades/dockerfiles \
+    --title "site-v2 $short rolled back on $env" \
+    --body "$why
+
+- Pin: Madgrades/dockerfiles@$commit
+- Rollback PR: $url
+- The deployer's log on the host says why the watch failed (\`docker compose logs deployer\`).
+
+Fix it in Madgrades/madgrades.com; the next green main deploys again."
+}
+
+file=compose.$env.yml
+image=$(pin_line "$commit" "$file")
+previous=$(pin_line "$commit^" "$file")
+if [[ $image == "$previous" ]]; then
+  echo "$env: the site-v2 pin didn't change"
+  exit 0
+fi
+want=$(sha_of "$image") had=$(sha_of "$previous")
+echo "$env: waiting for ${want:0:7} (from ${had:0:7})"
+start=$SECONDS live_at="" gone=0
+while :; do
+  sleep "$every"
+  if ! still_pinned "$file" "$image"; then
+    echo "$env: main pins another image now; leaving it to that pin's check"
+    exit 0
+  fi
+  rev=$(live_revision "$env")
+  if [[ -z $live_at ]]; then
+    if [[ $rev == "$want" ]]; then
+      live_at=$SECONDS
+      echo "$env: live after $((live_at - start)) s; watching for ${watch_for} s"
+    elif ((SECONDS - start > live_within)); then
+      roll_back "$file" "$image" "$previous" \
+        "site-v2 ${want:0:7} wasn't live on $env within $((live_within / 60)) minutes of its pin (the site shows ${rev:-nothing})."
+      exit 1
+    fi
+  elif [[ -n $rev && $rev != "$want" ]]; then
+    gone=$((gone + 1))
+    echo "$env: the site shows ${rev:0:7} ($gone of $gone_after reads in a row)"
+    if ((gone >= gone_after)); then
+      roll_back "$file" "$image" "$previous" \
+        "site-v2 ${want:0:7} went live on $env and then the site showed ${rev:0:7} again: the deployer rolled it back after its watch failed (/readyz, or a 5xx rate over 0.5%)."
+      exit 1
+    fi
+  else
+    gone=0
+    if ((SECONDS - live_at >= watch_for)); then
+      echo "$env: ${want:0:7} stayed live through the watch"
+      exit 0
+    fi
+  fi
+done

@@ -171,7 +171,7 @@ impl EnvFile {
         Ok(Self { vars })
     }
 
-    fn get(&self, name: &str) -> Option<&str> {
+    pub fn get(&self, name: &str) -> Option<&str> {
         self.vars
             .iter()
             .find(|(have, _)| have == name)

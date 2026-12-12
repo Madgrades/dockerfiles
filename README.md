@@ -87,7 +87,7 @@ The files:
 | `MADGRADES_FLAGS_OFF` | Feature flags forced off for everyone: names separated by commas, or `*`. |
 | `SNOWFALL_DEFAULT_ON` | `true` starts the site's winter snow on for visitors who haven't chosen; off by default. |
 | `SECRET_KEY_BASE`, `GITHUB_KEY`, `GITHUB_SECRET`, `MYSQL_*` | v1's secrets. |
-| `MADGRADES_DEPLOY_INTERVAL`, `MADGRADES_ROLLOUT_TIMEOUT` | How often the deployer pulls, and how long a new container gets to turn healthy. |
+| `MADGRADES_DEPLOY_INTERVAL`, `MADGRADES_ROLLOUT_TIMEOUT` | How often the deployer pulls (60 s by default, so a merged pin is live within about a minute), and how long a new container gets to turn healthy. |
 | `MADGRADES_ALERT_URL` | Optional: where the deployer POSTs a message when a deploy fails, such as an ntfy.sh topic. |
 | `*_CPUS`, `*_MEM_LIMIT` | Each service's CPU and memory caps. |
 
@@ -97,10 +97,51 @@ The files:
 deployment's deployer pulls `main` every `MADGRADES_DEPLOY_INTERVAL` seconds.
 GitHub needs no access to any host.
 
-- **Deploy:** merge a change to a pin. A new api-v2 or site-v2 goes to
-  `compose.beta.yml` first; promoting it is copying the pin to
-  `compose.production.yml`. Dependabot opens PRs for the other images.
+- **Deploy:** merge a change to a pin. site-v2 is pinned automatically
+  (below). A new api-v2 goes to `compose.beta.yml` first; promoting it is
+  copying the pin to `compose.production.yml`. Dependabot opens PRs for the
+  other images.
 - **Roll back:** revert that change on `main`.
+
+### Continuous deployment of site-v2
+
+1. When madgrades.com's `v2` workflow passes on `main` (check, end-to-end
+   and the Docker image, which it pushes), its `pin` job runs
+   `scripts/pin-site-v2` here with the madgrades-automator app's token: a
+   PR pinning the new image in `compose.beta.yml` and
+   `compose.production.yml`, with auto-merge on. It pins only a commit newer
+   than the pinned one and than every open automatic pin, and closes the
+   older automatic pins and rollbacks it supersedes.
+2. A PR that only moves image pins skips the stack-tools build and the
+   split tests (`Changes` in `.github/workflows/stack.yml`), so its required
+   checks pass in about a minute and it merges itself.
+3. Each deployer pulls it within `MADGRADES_DEPLOY_INTERVAL` and rolls the
+   site.
+4. **The watch.** On the beta and production, after a deploy that changed
+   the site's image, the deployer checks `/readyz` every 30 seconds for 10
+   minutes and, where the split runs, the new variant's 5xx rate in Caddy's
+   split log since the deploy (`stack-tools/src/watch.rs`). Three failed
+   `/readyz` checks in a row, or a 5xx rate over 0.5% (at least 3 errors),
+   fail it.
+5. **Rollback.** A failed watch puts the site back on the image it
+   replaced at once, through `compose.rollback.yml` (gitignored, which the
+   deployer adds to every Compose command until main pins another site
+   image), and alerts `MADGRADES_ALERT_URL` (`stack-tools/src/rollback.rs`).
+   Run `docker compose` by hand on a host with `COMPOSE_FILE` including it
+   while it exists, or the bad image comes back. A deployer restarted during
+   a watch doesn't resume it. The new variant's 502 to 504 answers are
+   served by classic instead, so the 5xx rate sees the site's own 500s;
+   `/readyz` catches a site that stopped answering.
+6. **Back in git.** `Verify deploy` (`scripts/verify-deploy`) follows each
+   site-v2 pin on `main` to each live site's footer revision. If a site
+   never shows the pinned commit within 20 minutes, or shows another one in
+   three reads in a row after it went live, it opens a PR pinning the
+   previous image there (auto-merge on; none when an open automatic pin
+   already supersedes it) and an issue, so `main` says what runs.
+
+From a merge on madgrades.com to live: main's `v2` run (about 10 to 12
+minutes), the pin PR (about 1), then the deployer's next pull (up to
+`MADGRADES_DEPLOY_INTERVAL`) and the rollout (under a minute).
 
 `MADGRADES_ENV` (`beta` or `production`) is pinned for the site and the
 deployer in `compose.<environment>.yml`, not in `.env`, so no host can leave
@@ -124,9 +165,11 @@ On a new commit the deployer:
    answers;
 6. recreates whatever else changed, such as Caddy's image, and removes the
    containers of services the stack no longer has;
-7. on beta and production, reads the site's `/readyz` and home page and
-   fails, alerting, on anything missing or degraded, such as the uptime
-   badge reading Unknown; it tries again at the next interval;
+7. on beta and production, when the site's image changed, watches it for
+   10 minutes and rolls it back on a failure (below); then reads the
+   site's `/readyz` and home page and fails, alerting, on anything missing
+   or degraded, such as the uptime badge reading Unknown; it tries again
+   at the next interval;
 8. replaces itself last, through a one-off container of its own service.
 
 A rollout starts a second container beside the old one, waits until Docker

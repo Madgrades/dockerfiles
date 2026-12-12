@@ -89,3 +89,30 @@ changes anything.
 - Alerts are a POST to `MADGRADES_ALERT_URL` with curl, added to the image
   for that: a webhook works with any notifier, and the image had no HTTP
   client for HTTPS.
+
+## site-v2 deploys continuously, with a watch and rollback on the host (2026-12-12)
+
+A merged madgrades.com change took a median of about 3.7 hours to reach
+the sites, waiting for someone to open and merge a pin PR. Now
+madgrades.com's `v2` workflow opens the pin PR itself once main is green,
+and it merges itself (README.md, "Continuous deployment").
+
+- A pin PR, not a deployer that follows a "latest green" tag: `main` stays
+  the deployed state, so a revert is still the rollback, every deploy has
+  a commit and checks, and the hosts need no registry polling or new
+  state. The madgrades-automator app (installed on the org, its ID and key
+  in org secrets) opens it, because a PR opened with a workflow's
+  `GITHUB_TOKEN` runs no checks and so could never auto-merge.
+- The watch runs in the deployer, the only place that sees the site from
+  inside the stack and Caddy's split log, which stays on the host. It
+  rolls back locally at once, through a gitignored Compose override held
+  until main pins another site image, since
+  GitHub has no access to a host and a host has no write access to GitHub.
+- GitHub learns of a rollback from the footer revision the live sites
+  show, which is public: `Verify deploy` re-pins the previous image and
+  opens an issue, so `main` matches what runs again. No host credential is
+  added.
+- `/readyz` must fail three checks in a row, not once: a single slow
+  UptimeRobot answer fails one check for a minute (src/smoke.rs). The 5xx
+  rate needs at least 3 errors, so one error among the first requests
+  after a deploy doesn't roll it back.

@@ -1,3 +1,5 @@
 .env
 .env.*
 !.env.example
+# The deployer's rollback override (stack-tools/src/rollback.rs).
+compose.rollback.yml

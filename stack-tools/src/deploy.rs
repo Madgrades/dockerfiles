@@ -12,8 +12,9 @@ use crate::{
     checkout::Checkout,
     compose::{self, Compose},
     env_schema::{self, Environment, Scope},
+    rollback,
     rollout::{self, Outcome},
-    smoke,
+    smoke, watch,
 };
 
 pub struct Settings {
@@ -96,7 +97,7 @@ pub fn once(compose: &Compose, checkout: &Checkout, settings: &Settings) -> anyh
     checkout.check_mounted()?;
     let head = checkout.head()?;
     eprintln!("Deploying {head}");
-    let result = deploy(compose, settings);
+    let result = deploy(compose, settings, &head);
     if let Err(error) = &result {
         alert::send(
             settings.alert_url.as_deref(),
@@ -123,7 +124,7 @@ pub fn forever(compose: &Compose, checkout: &Checkout, settings: &Settings) -> a
         match checkout.head() {
             Ok(head) if deployed.as_ref() != Some(&head) => {
                 eprintln!("Deploying {head}");
-                match deploy(compose, settings) {
+                match deploy(compose, settings, &head) {
                     Ok(()) => {
                         eprintln!("Deployed {head}");
                         deployed = Some(head);
@@ -146,7 +147,12 @@ pub fn forever(compose: &Compose, checkout: &Checkout, settings: &Settings) -> a
     }
 }
 
-fn deploy(compose: &Compose, settings: &Settings) -> anyhow::Result<()> {
+fn deploy(compose: &Compose, settings: &Settings, head: &str) -> anyhow::Result<()> {
+    // A rollback holds until main pins another site image.
+    if rollback::active(compose.dir()) {
+        let pinned = compose.pinned_image(SITE, SITE)?;
+        rollback::clear_unless_pinned(compose.dir(), &pinned)?;
+    }
     // Before anything changes, so a .env missing a variable keeps the old
     // containers serving.
     env_schema::check_files(
@@ -192,7 +198,17 @@ fn deploy(compose: &Compose, settings: &Settings) -> anyhow::Result<()> {
     }
 
     let mut api_v2_changed = false;
+    // The site's image before and after, when this deploy changed it on a
+    // stack visitors see, for the watch and its rollback. Not while a
+    // rollback is in place: that change is the rollback itself.
+    let mut site_change: Option<(String, String)> = None;
+    let watching = settings.environment.needs_features() && !rollback::active(compose.dir());
     for service in &plan.rolled {
+        let before = if service == SITE && watching {
+            running_image(compose, SITE)?
+        } else {
+            None
+        };
         // The site caches API answers in memory by data version only, so a
         // new api-v2 gets a new site too, or pages stay stale until the data
         // changes.
@@ -200,6 +216,12 @@ fn deploy(compose: &Compose, settings: &Settings) -> anyhow::Result<()> {
         let outcome = rollout::roll(compose, service, force, settings.rollout_timeout)?;
         if service == API_V2 && outcome != Outcome::Unchanged {
             api_v2_changed = true;
+        }
+        if let (Outcome::Replaced, Some(before)) = (outcome, before)
+            && let Some(after) = running_image(compose, SITE)?
+            && after != before
+        {
+            site_change = Some((before, after));
         }
     }
 
@@ -216,6 +238,12 @@ fn deploy(compose: &Compose, settings: &Settings) -> anyhow::Result<()> {
     // What visitors get, on the stacks they see. The deployer is replaced
     // even when this fails, and the replacement checks again.
     let smoke = if settings.environment.needs_features() && plan.rolled.iter().any(|s| s == SITE) {
+        if let Some((previous, new)) = &site_change {
+            let split = plan.rolled.iter().any(|s| s == SPLIT);
+            if let Err(reason) = watch::watch(compose, split) {
+                roll_back_site(compose, settings, head, previous, new, &reason)?;
+            }
+        }
         smoke::check(smoke::SITE)
     } else {
         Ok(())
@@ -233,6 +261,43 @@ fn deploy(compose: &Compose, settings: &Settings) -> anyhow::Result<()> {
         ])?;
     }
     smoke
+}
+
+/// The image `service`'s running container was made from, as its config
+/// named it (a pinned reference), or `None` when none runs.
+fn running_image(compose: &Compose, service: &str) -> anyhow::Result<Option<String>> {
+    let Some(id) = compose.containers(service, false)?.into_iter().next() else {
+        return Ok(None);
+    };
+    let image = compose::docker(["inspect", "-f", "{{.Config.Image}}", &id])?;
+    Ok(Some(image.trim().to_owned()))
+}
+
+/// Puts the site back on `previous` until the checkout moves on, and tells
+/// the owner. Main's next pin replaces it: the automatic re-pin
+/// (.github/workflows/verify-deploy.yml) or a fix.
+fn roll_back_site(
+    compose: &Compose,
+    settings: &Settings,
+    head: &str,
+    previous: &str,
+    new: &str,
+    reason: &anyhow::Error,
+) -> anyhow::Result<()> {
+    let reason = format!("{reason:#}");
+    eprintln!("Rolling the site back to {previous}: {reason}");
+    rollback::check_image(previous)?;
+    rollback::write(
+        compose.dir(),
+        &rollback::render(head, new, previous, &reason),
+    )?;
+    rollout::roll(compose, SITE, false, settings.rollout_timeout)
+        .context("rolling the site back")?;
+    alert::send(
+        settings.alert_url.as_deref(),
+        &format!("Rolled the site back from {new} to {previous} after deploying {head}: {reason}"),
+    );
+    Ok(())
 }
 
 /// Whether the seed data's image differs from the one its last run used, or

@@ -44,10 +44,15 @@ pub fn check(addr: &str) -> anyhow::Result<()> {
 }
 
 fn check_once(addr: &str) -> anyhow::Result<()> {
-    let (status, body) = get(addr, "/readyz")?;
-    judge_readiness(status, &body)?;
+    ready(addr)?;
     let (status, body) = get(addr, "/")?;
     judge_page(status, &body)
+}
+
+/// Whether the site at `addr` says it is ready, once.
+pub fn ready(addr: &str) -> anyhow::Result<()> {
+    let (status, body) = get(addr, "/readyz")?;
+    judge_readiness(status, &body)
 }
 
 /// `/readyz` answers 200 when ready; its body names what isn't, by name

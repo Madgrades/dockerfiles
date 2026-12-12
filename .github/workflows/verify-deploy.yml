@@ -1,0 +1,47 @@
+# After a site-v2 pin lands on main, follows it to the live beta and
+# production sites through the deployer's 10-minute watch, and pins the
+# previous image again, with an issue, when it doesn't stay live
+# (scripts/verify-deploy, README.md "Continuous deployment").
+name: Verify deploy
+on:
+  push:
+    branches: [main]
+    paths:
+      - compose.beta.yml
+      - compose.production.yml
+permissions:
+  contents: read
+  issues: write
+# One check per pin; a newer pin's check doesn't cancel an older one, which
+# stops by itself once main pins another image.
+concurrency:
+  group: verify-deploy-${{ github.sha }}
+jobs:
+  verify:
+    name: Site stays live (${{ matrix.env }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [beta, production]
+    timeout-minutes: 45
+    steps:
+      # The madgrades-automator app, so a rollback PR runs its checks and
+      # can auto-merge, which one opened with GITHUB_TOKEN would not.
+      - name: Get a token for this repository
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.MADGRADES_AUTOMATOR_APP_ID }}
+          private-key: ${{ secrets.MADGRADES_AUTOMATOR_PRIVATE_KEY }}
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.token.outputs.token }}
+          fetch-depth: 2
+      - name: Follow the pin to the live sites
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          ISSUE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ENV: ${{ matrix.env }}
+        run: scripts/verify-deploy "$GITHUB_SHA" "$ENV"

@@ -10,10 +10,12 @@ mod checkout;
 mod compose;
 mod deploy;
 mod env_schema;
+mod rollback;
 mod rollout;
 mod routes;
 mod smoke;
 mod split;
+mod watch;
 
 use std::{path::PathBuf, process::ExitCode, time::Duration};
 
@@ -40,7 +42,7 @@ enum Command {
     /// checkout, mounted at the same path as on the host.
     Deploy {
         /// Seconds between pulls.
-        #[arg(long, env = "MADGRADES_DEPLOY_INTERVAL", default_value_t = 300)]
+        #[arg(long, env = "MADGRADES_DEPLOY_INTERVAL", default_value_t = 60)]
         interval: u64,
         /// Seconds a new container gets to turn healthy during a rollout.
         #[arg(long, env = "MADGRADES_ROLLOUT_TIMEOUT", default_value_t = 300)]
