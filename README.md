@@ -162,5 +162,26 @@ state: an unchanged service is left alone.
   log, which stays on the host: `docker compose exec -T caddy sh -c 'cat
   /data/logs/split*.log' | scripts/rollout/report --since 2026-12-20T00:00
   --new-percent 1`. `caddy/test/split_test.py` tests the split end to end.
+  It leaves out our own traffic (below), ids that asked for `?staging=1`,
+  and requests with no visitor id that aren't page loads.
 - Don't change an image by hand: the deployer goes back to the pin. Pin it
   instead.
+
+## Our own traffic
+
+Every agent, script and check that loads madgrades.com or the beta sends the
+check cookie, `madgrades_check`, so the rollout report leaves it out. Caddy
+logs only whether the cookie was there (`check: yes` in the split log),
+never its value or any address.
+
+- Value: the check key (`MADGRADES_CHECK_KEY`, from
+  `~/.config/madgrades/check-key`) when you have it, so api-v2 also counts
+  the calls apart from visitors'; otherwise any word, such as `agent`. A
+  wrong key is an ordinary visitor's call to api-v2.
+- Playwright: `context.addCookies([{ name: "madgrades_check", value,
+  domain: "madgrades.com", path: "/" }])`, or `checkCookies(baseUrl)` from
+  madgrades.com `v2/scripts/check-identity.ts`.
+- curl: `curl -b "madgrades_check=$value" ...`; Python:
+  `headers={"Cookie": f"madgrades_check={value}"}`.
+- A cookie rather than a header, so a browser sends it only to our hosts,
+  not to analytics or ads.
