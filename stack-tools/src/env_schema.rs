@@ -22,6 +22,15 @@ impl Environment {
     pub fn needs_features(self) -> bool {
         matches!(self, Self::Beta | Self::Production)
     }
+
+    /// The file that pins this environment's images, if it has one.
+    pub fn pins_file(self) -> Option<&'static str> {
+        match self {
+            Self::Dev => None,
+            Self::Beta => Some("compose.beta.yml"),
+            Self::Production => Some("compose.production.yml"),
+        }
+    }
 }
 
 /// How much a variable matters.

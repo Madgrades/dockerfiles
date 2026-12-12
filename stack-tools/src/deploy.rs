@@ -97,7 +97,7 @@ pub fn once(compose: &Compose, checkout: &Checkout, settings: &Settings) -> anyh
     checkout.check_mounted()?;
     let head = checkout.head()?;
     eprintln!("Deploying {head}");
-    let result = deploy(compose, settings, &head);
+    let result = deploy(compose, checkout, settings, &head);
     if let Err(error) = &result {
         alert::send(
             settings.alert_url.as_deref(),
@@ -124,7 +124,7 @@ pub fn forever(compose: &Compose, checkout: &Checkout, settings: &Settings) -> a
         match checkout.head() {
             Ok(head) if deployed.as_ref() != Some(&head) => {
                 eprintln!("Deploying {head}");
-                match deploy(compose, settings, &head) {
+                match deploy(compose, checkout, settings, &head) {
                     Ok(()) => {
                         eprintln!("Deployed {head}");
                         deployed = Some(head);
@@ -147,7 +147,12 @@ pub fn forever(compose: &Compose, checkout: &Checkout, settings: &Settings) -> a
     }
 }
 
-fn deploy(compose: &Compose, settings: &Settings, head: &str) -> anyhow::Result<()> {
+fn deploy(
+    compose: &Compose,
+    checkout: &Checkout,
+    settings: &Settings,
+    head: &str,
+) -> anyhow::Result<()> {
     // A rollback holds until main pins another site image.
     if rollback::active(compose.dir()) {
         let pinned = compose.pinned_image(SITE, SITE)?;
@@ -240,7 +245,8 @@ fn deploy(compose: &Compose, settings: &Settings, head: &str) -> anyhow::Result<
     let smoke = if settings.environment.needs_features() && plan.rolled.iter().any(|s| s == SITE) {
         if let Some((previous, new)) = &site_change {
             let split = plan.rolled.iter().any(|s| s == SPLIT);
-            if let Err(reason) = watch::watch(compose, split) {
+            let superseded = || newer_site_pin(checkout, settings.environment);
+            if let Err(reason) = watch::watch(compose, split, &superseded) {
                 roll_back_site(compose, settings, head, previous, new, &reason)?;
             }
         }
@@ -261,6 +267,41 @@ fn deploy(compose: &Compose, settings: &Settings, head: &str) -> anyhow::Result<
         ])?;
     }
     smoke
+}
+
+/// Whether main pins another site image for this environment than the
+/// checkout does, after a fetch. A failure to tell is a no, so the watch
+/// goes on.
+fn newer_site_pin(checkout: &Checkout, environment: Environment) -> bool {
+    let Some(file) = environment.pins_file() else {
+        return false;
+    };
+    let moved = checkout.fetch().and_then(|()| {
+        Ok(site_pin_moved(
+            &checkout.show("HEAD", file)?,
+            &checkout.show("@{u}", file)?,
+        ))
+    });
+    moved.unwrap_or_else(|error| {
+        eprintln!("Watch: could not check main for a newer site pin: {error:#}");
+        false
+    })
+}
+
+/// The site-v2 image a pins file names.
+fn site_image(pins: &str) -> Option<&str> {
+    pins.lines()
+        .filter_map(|line| line.trim().strip_prefix("image: "))
+        .find(|image| image.starts_with("ghcr.io/madgrades/site-v2:"))
+}
+
+/// Whether `upstream` pins another site image than `here`. Other changes,
+/// such as an api-v2 pin, don't end the watch.
+fn site_pin_moved(here: &str, upstream: &str) -> bool {
+    match (site_image(here), site_image(upstream)) {
+        (Some(here), Some(upstream)) => here != upstream,
+        _ => false,
+    }
 }
 
 /// The image `service`'s running container was made from, as its config
@@ -364,6 +405,32 @@ mod tests {
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    const PINS: &str = "services:
+  api-v2:
+    image: ghcr.io/madgrades/api-v2:sha-aaa@sha256:111
+  site:
+    image: ghcr.io/madgrades/site-v2:sha-bbb@sha256:222
+";
+
+    #[test]
+    fn finds_the_site_pin() {
+        assert_eq!(
+            site_image(PINS),
+            Some("ghcr.io/madgrades/site-v2:sha-bbb@sha256:222")
+        );
+        assert_eq!(site_image("services: {}"), None);
+    }
+
+    #[test]
+    fn only_a_new_site_pin_supersedes_the_watch() {
+        assert!(!site_pin_moved(PINS, PINS));
+        let api_only = PINS.replace("sha-aaa@sha256:111", "sha-ccc@sha256:333");
+        assert!(!site_pin_moved(PINS, &api_only));
+        let site = PINS.replace("sha-bbb@sha256:222", "sha-ddd@sha256:444");
+        assert!(site_pin_moved(PINS, &site));
+        assert!(!site_pin_moved(PINS, "services: {}"));
     }
 
     #[test]

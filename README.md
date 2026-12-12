@@ -122,7 +122,10 @@ GitHub needs no access to any host.
    minutes and, where the split runs, the new variant's 5xx rate in Caddy's
    split log since the deploy (`stack-tools/src/watch.rs`). Three failed
    `/readyz` checks in a row, or a 5xx rate over 0.5% (at least 3 errors),
-   fail it.
+   fail it. The deployer deploys nothing else meanwhile, so when main pins a
+   newer site image, the watch ends early as a pass after a tick whose
+   checks passed, and the newer image gets its own watch; a failing watch
+   always rolls back first.
 5. **Rollback.** A failed watch puts the site back on the image it
    replaced at once, through `compose.rollback.yml` (gitignored, which the
    deployer adds to every Compose command until main pins another site
