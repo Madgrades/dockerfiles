@@ -149,7 +149,7 @@ services:
   split:
     <<: *service
     profiles: [split]
-    image: ghcr.io/madgrades/stack-tools:sha-b0d404ea933063de64acf71ec227a4c954b404ed@sha256:0e3e77a479c6e0065d557605c3a8da9754bfd4d6c08953d9b37917a3b79b5c83
+    image: ghcr.io/madgrades/stack-tools:sha-e8a424a54aabf9fb33a50d97e2fb6801cecb7db6@sha256:ad3300242fbc11d76f2f6144d6d7d065d8a917f6474f5ee2cc32ce98eafd9da6
     command: split
     environment:
       ROLLOUT_NEW_PERCENT: "0"
