@@ -9,7 +9,7 @@ services:
     environment:
       MADGRADES_SITE_MOVED_TO: https://madgrades.com
   api-v2:
-    image: ghcr.io/madgrades/api-v2:sha-5f7fab1a65f8e3ce790756e8c0b0fb925b8d6bc1@sha256:b20ec33873507bc52279b53f80bf524b980dfeef4624da592132eb80d831e51a
+    image: ghcr.io/madgrades/api-v2:sha-1a3ce354b5d6219eee05fcd8ae6b56c2ee6c8f60@sha256:40f775800c2edc692d4a4f54c5e8678d218a574f22847d5b4fed5038b93e053b
   site:
     image: ghcr.io/madgrades/site-v2:sha-160b456c8f2478fd4ae2354ada82822a16b80dd2@sha256:e7676ec535a10e8d5541255e1c4f4549f8660f93f6c377a1668dd194c9470a0d
     environment:
