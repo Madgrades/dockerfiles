@@ -113,6 +113,8 @@ jobs:
         env:
           IMAGE: ghcr.io/madgrades/stack-tools:sha-${{ github.event.pull_request.head.sha || github.sha }}
         run: docker run --rm -v "$PWD:/w:ro" -w /w "$IMAGE" check-env --env-file .env.example --names-only
+      - name: Test the rollout report
+        run: scripts/rollout/report_test.py
       # Caddy, the split decider and stand-ins for both variants, end to end.
       - name: Test the split
         env:

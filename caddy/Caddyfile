@@ -175,6 +175,14 @@ http://{$MADGRADES_SPLIT_HOST} {
 	log_append reason {http.request.header.X-Rollout-Reason}
 	log_append visitor {http.request.header.X-Rollout-Visitor}
 	log_append upstream_ms {http.reverse_proxy.upstream.duration_ms}
+	# Whether the request carried the check cookie, which our agents and
+	# automated checks send (madgrades_check; its value is never logged),
+	# and whether it asked for a page, so the report can leave our own
+	# traffic and scripts without a visitor id out.
+	@split_check header_regexp split_check Cookie `(^|;\s*)madgrades_check=[^;\s]`
+	log_append @split_check check yes
+	@split_page header Accept *text/html*
+	log_append @split_page page yes
 
 	route {
 		# The same peer check and visitor address as from_edge.
