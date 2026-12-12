@@ -149,7 +149,7 @@ services:
   split:
     <<: *service
     profiles: [split]
-    image: ghcr.io/madgrades/stack-tools:sha-e8a424a54aabf9fb33a50d97e2fb6801cecb7db6@sha256:ad3300242fbc11d76f2f6144d6d7d065d8a917f6474f5ee2cc32ce98eafd9da6
+    image: ghcr.io/madgrades/stack-tools:sha-678c9c1cf1cdfc1fc1d9406a157b8e203d5b14f5@sha256:5507e0b1623a16aadb8d41768f88305c0033a87cd7c3b0c6b9c1ee7fc068308c
     command: split
     environment:
       ROLLOUT_NEW_PERCENT: "0"
@@ -171,7 +171,7 @@ services:
   # whatever else changed, itself last.
   deployer:
     <<: *service
-    image: ghcr.io/madgrades/stack-tools:sha-8bed5bedb5be42caeee5c1e8c15cf887fc71d356@sha256:8c2c3af318d3ebbf15c451eb2d9ec488d306ac3b300b14319b1860c71242d3fa
+    image: ghcr.io/madgrades/stack-tools:sha-678c9c1cf1cdfc1fc1d9406a157b8e203d5b14f5@sha256:5507e0b1623a16aadb8d41768f88305c0033a87cd7c3b0c6b9c1ee7fc068308c
     command: deploy
     # Compose, run in here, resolves the stack's bind mounts against the
     # checkout's path, which the Docker daemon then reads on the host, so the
@@ -194,7 +194,7 @@ services:
   tune-routes:
     <<: *service
     profiles: [tune-routes]
-    image: ghcr.io/madgrades/stack-tools:sha-8bed5bedb5be42caeee5c1e8c15cf887fc71d356@sha256:8c2c3af318d3ebbf15c451eb2d9ec488d306ac3b300b14319b1860c71242d3fa
+    image: ghcr.io/madgrades/stack-tools:sha-678c9c1cf1cdfc1fc1d9406a157b8e203d5b14f5@sha256:5507e0b1623a16aadb8d41768f88305c0033a87cd7c3b0c6b9c1ee7fc068308c
     command: tune-routes
     network_mode: host
     cap_add:
