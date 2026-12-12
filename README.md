@@ -209,7 +209,11 @@ state: an unchanged service is left alone.
   /data/logs/split*.log' | scripts/rollout/report --since 2026-12-20T00:00
   --new-percent 1`. `caddy/test/split_test.py` tests the split end to end.
   It leaves out our own traffic (below), ids that asked for `?staging=1`,
-  and requests with no visitor id that aren't page loads.
+  and requests with no visitor id that aren't page loads. Requests for
+  v2-only paths count toward the visitor's own variant (classic visitors'
+  get a row of their own); the 404 rate leaves out API probes, scanners and
+  assets, and the most common 404 paths are listed. Classic's 404 rate is
+  understated, since its single-page app answers 200 for any path.
 - Don't change an image by hand: the deployer goes back to the pin. Pin it
   instead.
 

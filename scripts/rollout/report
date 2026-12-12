@@ -6,8 +6,7 @@ Reads the JSON lines Caddy writes for MADGRADES_SPLIT_HOST (caddy/Caddyfile,
 rates, the upstream's p50, p75 and p95 time, requests per visitor, the share
 of new-variant visitors who chose classic afterwards, and a sample ratio
 mismatch check on randomly assigned visitors against the share they were
-assigned at. Requests for v2-only paths (reason v2_only) appear only in the
-table of reasons. The log stays on the host; run this there:
+assigned at. The log stays on the host; run this there:
 
     docker compose exec -T caddy sh -c 'cat /data/logs/split*.log' \\
       | scripts/rollout/report --since 2026-12-20T00:00 --new-percent 1
@@ -21,10 +20,24 @@ Left out of every number, and counted at the end:
   2026-12-12 have no `page` field, so all their requests without an id are
   left out.
 
+Paths only v2 has (reason v2_only: course, subject and instructor pages and
+their assets) go to v2 whatever the visitor's variant. They count toward
+the variant the visitor was on at the time, from their other requests:
+new-variant visitors' count for new, classic visitors' get a row of their
+own (classic visitors reaching v2 pages), and those without a known
+variant (no visitor id, mostly crawlers and first page loads) another.
+
+The 404 rate leaves out noise that says nothing about either variant
+(NOISE_PREFIXES, ASSET_SUFFIXES): API probes, scanners and assets. A
+separate row gives 404s among page loads, and the most common 404 paths
+are listed so a human can judge them. Classic's 404 rate is understated:
+its single-page app answers 200 with index.html for any path.
+
 Standard library only. Times are UTC.
 """
 
 import argparse
+import bisect
 import datetime
 import json
 import math
@@ -36,10 +49,33 @@ VARIANTS = ("classic", "new")
 # How a new-variant visitor got there: randomly assigned, or opted in
 # (?variant=new, which the beta's redirect adds).
 COHORTS = (("bucket", "randomly assigned"), ("choice", "opted in"))
-# Paths only v2 has, sent there whatever the visitor's variant, mostly for
-# classic visitors and crawlers: in the reasons table, not in a variant's
-# numbers or visitors.
+# Paths only v2 has, sent there whatever the visitor's variant; they count
+# toward the variant the visitor was on (assigned_variant).
 V2_ONLY = "v2_only"
+# Requests left out of the 404 rate, by path prefix. Neither variant calls
+# /api/v1/ on the site's host (v1's API has a host of its own), so those
+# are probes, most from a browser extension (/api/v1/users/self,
+# /api/v1/courses/<code>/tabs). The rest are what vulnerability scanners
+# ask every host for: WordPress, PHP admin tools, dotfiles, Odoo's /web/.
+NOISE_PREFIXES = (
+    "/api/v1/",
+    "/wp-",
+    "/wordpress",
+    "/xmlrpc.php",
+    "/phpmyadmin",
+    "/cgi-bin/",
+    "/vendor/",
+    "/.env",
+    "/.git",
+    "/web/",
+)
+# Assets: what a page loads, not a page. Also out of the 404 rate.
+ASSET_SUFFIXES = (
+    ".js", ".mjs", ".css", ".map", ".png", ".jpg", ".jpeg", ".gif", ".svg",
+    ".ico", ".webp", ".avif", ".woff", ".woff2", ".ttf", ".txt", ".xml",
+    ".json", ".webmanifest",
+)
+TOP_404_PATHS = 10
 
 
 @dataclass
@@ -50,6 +86,8 @@ class Request:
     visitor: str
     status: int
     upstream_ms: float | None
+    path: str = "/"
+    page: bool = False
 
 
 def parse_time(text: str) -> float:
@@ -76,6 +114,20 @@ def srm(counts: dict[str, int], new_share: float) -> tuple[float, float] | None:
     expected = {"classic": total * (1 - new_share), "new": total * new_share}
     chi2 = sum((counts[v] - expected[v]) ** 2 / expected[v] for v in VARIANTS)
     return chi2, math.erfc(math.sqrt(chi2 / 2))
+
+
+def path_of(uri: str) -> str:
+    return uri.partition("?")[0] or "/"
+
+
+def noise(path: str) -> str | None:
+    """Why a path is left out of the 404 rate, or None if it isn't."""
+    lower = path.lower()
+    if lower.startswith(NOISE_PREFIXES):
+        return "probe" if lower.startswith("/api/v1/") else "scanner"
+    if lower.startswith("/_astro/") or lower.endswith(ASSET_SUFFIXES):
+        return "asset"
+    return None
 
 
 def asks_for_staging(uri: str) -> bool:
@@ -133,6 +185,8 @@ def summarize(lines, since: float | None, until: float | None):
             visitor=visitor,
             status=entry.get("status", 0),
             upstream_ms=float(upstream) if isinstance(upstream, (int, float)) else None,
+            path=path_of(uri),
+            page=entry.get("page") == "yes",
         )
         if visitor:
             by_visitor[visitor].append(request)
@@ -146,26 +200,94 @@ def summarize(lines, since: float | None, until: float | None):
     return kept, excluded, choices, skipped
 
 
-def variant_stats(requests: list[Request]):
-    stats = {
-        v: {"requests": 0, "5xx": 0, "404": 0, "upstream": [], "visitors": set()}
-        for v in VARIANTS
+def assigned_variants(requests: list[Request]):
+    """A function from a request to the variant its visitor was on: its own
+    variant, except for v2-only paths, where it's the variant of the
+    visitor's last other request before it (or, if none, their first one
+    after it). None for a v2-only request without a visitor id or whose
+    visitor made no other request."""
+    timeline: dict[str, list[tuple[float, str]]] = defaultdict(list)
+    for r in requests:
+        if r.visitor and r.reason != V2_ONLY:
+            timeline[r.visitor].append((r.ts, r.variant))
+    for entries in timeline.values():
+        entries.sort()
+
+    def variant_of(r: Request) -> str | None:
+        if r.reason != V2_ONLY:
+            return r.variant
+        entries = timeline.get(r.visitor)
+        if not entries:
+            return None
+        before = bisect.bisect_right(entries, (r.ts, "\uffff"))
+        return entries[before - 1][1] if before else entries[0][1]
+
+    return variant_of
+
+
+def empty_row():
+    return {
+        "requests": 0,
+        "5xx": 0,
+        "upstream": [],
+        "visitors": set(),
+        # The 404 rate's requests: not noise.
+        "checked": 0,
+        "404": 0,
+        # Page loads (Accept: text/html) that aren't noise.
+        "pages": 0,
+        "page 404": 0,
+        # Noise, and its 404s.
+        "noise": 0,
+        "noise 404": 0,
+        "404 paths": defaultdict(int),
     }
+
+
+def add(row, r: Request) -> None:
+    row["requests"] += 1
+    if 500 <= r.status < 600:
+        row["5xx"] += 1
+    if r.upstream_ms is not None:
+        row["upstream"].append(r.upstream_ms)
+    if r.visitor:
+        row["visitors"].add(r.visitor)
+    missing = r.status == 404
+    if missing:
+        row["404 paths"][r.path] += 1
+    if noise(r.path):
+        row["noise"] += 1
+        row["noise 404"] += missing
+        return
+    row["checked"] += 1
+    row["404"] += missing
+    if r.page:
+        row["pages"] += 1
+        row["page 404"] += missing
+
+
+# Rows of their own for requests for v2-only paths from classic visitors,
+# and from visitors whose variant isn't known.
+CLASSIC_ON_V2 = "classic visitors on v2-only paths"
+UNKNOWN_ON_V2 = "no known variant on v2-only paths"
+V2_ONLY_ROWS = (CLASSIC_ON_V2, UNKNOWN_ON_V2)
+
+
+def variant_stats(requests: list[Request]):
+    """Rows for classic, new and V2_ONLY_ROWS, and requests by (served
+    variant, reason)."""
+    stats = {v: empty_row() for v in (*VARIANTS, *V2_ONLY_ROWS)}
     reasons: dict[tuple[str, str], int] = defaultdict(int)
+    variant_of = assigned_variants(requests)
     for r in requests:
         reasons[(r.variant, r.reason)] += 1
-        if r.reason == V2_ONLY:
-            continue
-        row = stats[r.variant]
-        row["requests"] += 1
-        if 500 <= r.status < 600:
-            row["5xx"] += 1
-        if r.status == 404:
-            row["404"] += 1
-        if r.upstream_ms is not None:
-            row["upstream"].append(r.upstream_ms)
-        if r.visitor:
-            row["visitors"].add(r.visitor)
+        variant = variant_of(r)
+        if variant is None:
+            add(stats[UNKNOWN_ON_V2], r)
+        elif r.reason == V2_ONLY and variant == "classic":
+            add(stats[CLASSIC_ON_V2], r)
+        else:
+            add(stats[variant], r)
     return stats, reasons
 
 
@@ -214,10 +336,12 @@ def report(lines, since: float | None, until: float | None, new_percent: float) 
     def row(label, cell):
         out.append(f"{label:24}" + "".join(f"{cell(stats[v]):>22}" for v in VARIANTS))
 
-    total = sum(s["requests"] for s in stats.values())
+    total = sum(stats[v]["requests"] for v in VARIANTS)
     row("requests", lambda s: pct(s["requests"], total))
     row("5xx rate", lambda s: pct(s["5xx"], s["requests"]))
-    row("404 rate", lambda s: pct(s["404"], s["requests"]))
+    row("404 rate*", lambda s: pct(s["404"], s["checked"]))
+    row("404s on pages*", lambda s: pct(s["page 404"], s["pages"]))
+    row("noise (404s)", lambda s: f"{s['noise']} ({s['noise 404']})")
     for share in (0.5, 0.75, 0.95):
         row(
             f"upstream p{int(share * 100)}",
@@ -228,6 +352,30 @@ def report(lines, since: float | None, until: float | None, new_percent: float) 
         "requests per visitor",
         lambda s: f"{s['requests'] / len(s['visitors']):.1f}" if s["visitors"] else "n/a",
     )
+    out += [
+        "* Without noise: /api/v1/ probes, scanner paths and assets (NOISE_PREFIXES,",
+        "  ASSET_SUFFIXES). Pages are requests that accept text/html. Classic's 404",
+        "  rate is understated: its single-page app answers 200 for unknown paths.",
+        "  New counts its visitors' requests for v2-only paths; classic's are below.",
+    ]
+    out.append("")
+    for label in V2_ONLY_ROWS:
+        on_v2 = stats[label]
+        out.append(
+            f"{label}: {on_v2['requests']} requests, {len(on_v2['visitors'])} visitor ids; "
+            f"5xx {pct(on_v2['5xx'], on_v2['requests'])}, "
+            f"404 {pct(on_v2['404'], on_v2['checked'])}*, "
+            f"404s on pages {pct(on_v2['page 404'], on_v2['pages'])}*"
+        )
+    for v in (*VARIANTS, *V2_ONLY_ROWS):
+        paths = stats[v]["404 paths"]
+        if not paths:
+            continue
+        out += ["", f"top 404 paths, {v}:"]
+        top = sorted(paths.items(), key=lambda item: (-item[1], item[0]))[:TOP_404_PATHS]
+        for path, count in top:
+            why = noise(path)
+            out.append(f"  {count:6}  {path}" + (f"  ({why}, not in the 404 rate)" if why else ""))
     out += ["", "why each request got its variant:"]
     all_requests = sum(reasons.values())
     for (variant, reason), count in sorted(reasons.items()):
