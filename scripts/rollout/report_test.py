@@ -96,19 +96,80 @@ class SampleRatio(unittest.TestCase):
 
 
 class V2OnlyPaths(unittest.TestCase):
-    def test_count_only_in_the_reasons_table(self):
+    def test_count_toward_the_visitors_variant(self):
         lines = [
             line(1, variant="classic", visitor=A),
-            line(2, uri="/og/x.png", reason="v2_only", visitor=A),
-            line(1, uri="/og/y.png", reason="v2_only", visitor=B),
+            line(2, uri="/courses/x", reason="v2_only", visitor=A),
+            # Before the visitor's first other request: that one's variant.
+            line(1, uri="/courses/y", reason="v2_only", visitor=B),
             line(3, visitor=B),
+            # No visitor id, or no other request: no known variant.
+            line(4, uri="/courses/z", reason="v2_only", page="yes"),
+            line(5, uri="/courses/z", reason="v2_only", visitor=C),
         ]
         kept, _, _, _ = report.summarize(lines, None, None)
         stats, reasons = report.variant_stats(kept)
         self.assertEqual(stats["new"]["visitors"], {B})
-        self.assertEqual(stats["new"]["requests"], 1)
-        self.assertEqual(reasons[("new", "v2_only")], 2)
+        self.assertEqual(stats["new"]["requests"], 2)
+        self.assertEqual(stats["classic"]["requests"], 1)
+        self.assertEqual(stats[report.CLASSIC_ON_V2]["requests"], 1)
+        self.assertEqual(stats[report.CLASSIC_ON_V2]["visitors"], {A})
+        self.assertEqual(stats[report.UNKNOWN_ON_V2]["requests"], 2)
+        self.assertEqual(reasons[("new", "v2_only")], 4)
         self.assertEqual(report.opt_outs(kept), {"bucket": (1, 0), "choice": (0, 0)})
+
+    def test_follow_the_visitor_when_they_switch(self):
+        lines = [
+            line(1, visitor=A),
+            line(2, uri="/courses/x", reason="v2_only", visitor=A),
+            line(3, variant="classic", reason="choice", visitor=A),
+            line(4, uri="/courses/x", reason="v2_only", visitor=A),
+        ]
+        kept, _, _, _ = report.summarize(lines, None, None)
+        stats, _ = report.variant_stats(kept)
+        self.assertEqual(stats["new"]["requests"], 2)
+        self.assertEqual(stats[report.CLASSIC_ON_V2]["requests"], 1)
+
+
+class NotFound(unittest.TestCase):
+    def test_noise(self):
+        self.assertEqual(report.noise("/api/v1/users/self"), "probe")
+        self.assertEqual(report.noise("/api/v1/courses/abcd/tabs"), "probe")
+        self.assertEqual(report.noise("/wp-admin/css/"), "scanner")
+        self.assertEqual(report.noise("/.env"), "scanner")
+        self.assertEqual(report.noise("/web/login"), "scanner")
+        self.assertEqual(report.noise("/_astro/x.js"), "asset")
+        self.assertEqual(report.noise("/apple-touch-icon.png"), "asset")
+        self.assertIsNone(report.noise("/courses/comp-sci-300"))
+        self.assertIsNone(report.noise("/files/"))
+
+    def test_404_rate_leaves_out_noise_and_pages_have_their_own(self):
+        lines = [
+            line(1, uri="/api/v1/users/self", visitor=A, status=404),
+            line(2, uri="/api/v1/courses/abcd/tabs?x=1", visitor=A, status=404),
+            line(3, uri="/wp-admin/", visitor=A, status=404, page="yes"),
+            line(4, uri="/_astro/gone.js", visitor=A, status=404),
+            line(5, uri="/", visitor=A, page="yes"),
+            line(6, uri="/courses/x", reason="v2_only", visitor=A, page="yes"),
+            line(7, uri="/nope", visitor=A, status=404, page="yes"),
+            line(8, uri="/suggest?query=a", reason="v2_only", visitor=A, status=404),
+        ]
+        kept, _, _, _ = report.summarize(lines, None, None)
+        new = report.variant_stats(kept)[0]["new"]
+        self.assertEqual((new["404"], new["checked"]), (2, 4))
+        self.assertEqual((new["page 404"], new["pages"]), (1, 3))
+        self.assertEqual((new["noise 404"], new["noise"]), (4, 4))
+        self.assertEqual(new["404 paths"]["/api/v1/courses/abcd/tabs"], 1)
+
+    def test_report_lists_top_404_paths_and_the_classic_caveat(self):
+        lines = [line(i, uri="/api/v1/users/self", visitor=A, status=404) for i in range(3)]
+        lines.append(line(9, uri="/nope", visitor=A, status=404, page="yes"))
+        text = report.report(lines, None, None, 10)
+        self.assertIn("top 404 paths, new:", text)
+        self.assertIn("       3  /api/v1/users/self  (probe, not in the 404 rate)", text)
+        self.assertIn("       1  /nope\n", text)
+        self.assertIn("answers 200 for unknown paths", text)
+        self.assertRegex(text, r"404 rate\*\s+n/a\s+100\.00% \(1\)")
 
 
 class Report(unittest.TestCase):
