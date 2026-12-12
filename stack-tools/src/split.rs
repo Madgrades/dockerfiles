@@ -4,6 +4,9 @@
 //! (`split/server.rs`). Neither site knows about the rollout; Caddy asks this
 //! for each request and routes on the answer (caddy/Caddyfile).
 //!
+//! Paths only the new variant has get it whoever asks (`is_new_only_path`):
+//! classic answers them with its app shell behind a 200, a soft 404.
+//!
 //! The bucket is SHA-256 of `<experiment>:<salt>:<visitor id>`, its first 8
 //! bytes as a big-endian integer, mod 10000. The vectors in
 //! `split/golden.json` pin it, so another implementation (api-v2, later) can
@@ -26,6 +29,34 @@ pub const CHOICE_COOKIE: &str = "mg_variant";
 pub const CHOICE_PARAM: &str = "variant";
 
 const YEAR_SECONDS: u32 = 365 * 24 * 60 * 60;
+
+/// First path segments of pages and files only the new variant has. Classic
+/// routes `/`, `/courses/:uuid`, `/explore`, `/search`, `/about` and
+/// `/toggle_dev` (v1/src/Routes.jsx in madgrades.com) and serves
+/// `/assets/*`, `/ads.txt`, `/favicon.ico` and `/manifest.json`; anything
+/// else gets its not-found page behind a 200. `/healthz` and `/readyz` stay
+/// out: they are probes, not pages anyone links to. `/courses` is handled
+/// in `is_new_only_path`, since classic has its UUID pages.
+const NEW_ONLY_SECTIONS: &[&str] = &[
+    "instructors",
+    "subjects",
+    "terms",
+    "timeframe",
+    "lang",
+    "ai",
+    "labs",
+    "privacy",
+    "shortlist",
+    "whats-new",
+    "flags",
+    "suggest",
+    "robots.txt",
+    "sitemap.xml",
+    "llms.txt",
+];
+
+/// Whole paths only the new variant has, under a folder classic lacks too.
+const NEW_ONLY_PATHS: &[&str] = &["/.well-known/traffic-advice"];
 
 /// Substrings of the user agents of search engines, link previews and AI
 /// crawlers, lowercase. They get classic until new has everyone, so search
@@ -165,6 +196,10 @@ pub enum Reason {
     /// Not a page request and no visitor id yet: classic, and no id is made,
     /// so parallel first requests can't each make a different one.
     NoVisitor,
+    /// A path only the new variant has, served to every visitor and
+    /// crawler. Left out of the rollout's comparisons, like choices and
+    /// crawlers.
+    V2Only,
 }
 
 impl Reason {
@@ -175,6 +210,7 @@ impl Reason {
             Self::Crawler => "crawler",
             Self::Bucket => "bucket",
             Self::NoVisitor => "no_visitor",
+            Self::V2Only => "v2_only",
         }
     }
 }
@@ -240,6 +276,12 @@ pub fn decide(config: &Config, request: &Request<'_>, fresh_visitor: &str) -> De
         ),
         None => (None, None),
     };
+    // Classic would answer these with a soft 404, so even a classic choice
+    // gets new. Forcing classic still sends everyone there: it is the
+    // rollback, for when new itself is the problem.
+    if !config.force_classic && is_new_only_path(request.uri) {
+        return serve(Variant::New, Reason::V2Only, visitor, set_cookie);
+    }
     if let Some(variant) = cookie(CHOICE_COOKIE).and_then(Variant::parse) {
         return serve(variant, Reason::Choice, visitor, set_cookie);
     }
@@ -286,6 +328,37 @@ fn take_choice(uri: &str) -> Option<(Option<Variant>, String)> {
         format!("{path}?{}", kept.join("&"))
     };
     Some((choice, location))
+}
+
+/// Whether classic has no route for this path (and query) and new does:
+/// `NEW_ONLY_SECTIONS`, `NEW_ONLY_PATHS`, and `/courses/<segment>` where the
+/// segment is not a UUID, or anything deeper under `/courses/`.
+pub fn is_new_only_path(uri: &str) -> bool {
+    let path = uri.split(['?', '#']).next().unwrap_or_default();
+    if NEW_ONLY_PATHS.contains(&path) {
+        return true;
+    }
+    let mut segments = path.trim_start_matches('/').split('/');
+    let first = segments.next().unwrap_or_default();
+    if first == "courses" {
+        return match segments.collect::<Vec<_>>().as_slice() {
+            [] | [""] | ["", ""] => false,
+            // React Router matches a trailing slash too.
+            [course] | [course, ""] => !is_uuid(course),
+            _ => true,
+        };
+    }
+    NEW_ONLY_SECTIONS.contains(&first)
+}
+
+/// A UUID in its 8-4-4-4-12 hex form, either case, as classic's course
+/// URLs carry them.
+fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
 }
 
 fn cookie_value<'a>(header: &'a str, name: &str) -> Option<&'a str> {
@@ -460,7 +533,11 @@ mod tests {
         let config = config("50");
         let cookie = format!("mg_vid={VISITOR}");
         let first = served(decide(&config, &page("/", Some(&cookie)), FRESH));
-        for uri in ["/search?query=math", "/courses/abc", "/"] {
+        for uri in [
+            "/search?query=math",
+            "/courses/c1cbd1a3-2c37-3b5b-9e44-8f0b5a5a5c10",
+            "/",
+        ] {
             let again = served(decide(&config, &page(uri, Some(&cookie)), FRESH));
             assert_eq!(again.variant, first.variant);
             assert_eq!(again.set_cookie, None);
@@ -646,6 +723,166 @@ mod tests {
                 );
             }
         }
+    }
+
+    const COURSE_UUID: &str = "/courses/c1cbd1a3-2c37-3b5b-9e44-8f0b5a5a5c10";
+
+    #[test]
+    fn new_only_paths_are_the_ones_classic_has_no_route_for() {
+        for uri in [
+            "/courses/cs-300",
+            "/courses/cs-300/programming-ii",
+            "/courses/cs-300.md",
+            "/courses/null",
+            "/courses/C1CBD1A3-2C37-3B5B-9E44-8F0B5A5A5C10/extra",
+            "/instructors",
+            "/instructors/",
+            "/instructors/abc123/jane-doe",
+            "/instructors?letter=M",
+            "/subjects/266/computer-sciences",
+            "/terms/fall-2024",
+            "/timeframe?to=recent",
+            "/lang?to=zh",
+            "/lang/zh",
+            "/ai",
+            "/labs",
+            "/privacy",
+            "/shortlist",
+            "/whats-new",
+            "/flags",
+            "/suggest?q=math",
+            "/robots.txt",
+            "/sitemap.xml",
+            "/llms.txt",
+            "/.well-known/traffic-advice",
+        ] {
+            assert!(is_new_only_path(uri), "{uri}");
+        }
+        for uri in [
+            "/",
+            "/?variant=new",
+            COURSE_UUID,
+            "/courses/c1cbd1a3-2c37-3b5b-9e44-8f0b5a5a5c10/",
+            "/courses/C1CBD1A3-2C37-3B5B-9E44-8F0B5A5A5C10?tab=grades",
+            "/courses",
+            "/courses/",
+            "/explore",
+            "/explore/courses?page=2",
+            "/search?query=math",
+            "/about",
+            "/toggle_dev",
+            "/assets/index.js",
+            "/ads.txt",
+            "/favicon.ico",
+            "/manifest.json",
+            "/healthz",
+            "/aisle",
+            "/labsx",
+            "/.well-known/security.txt",
+            "/wp-login.php",
+        ] {
+            assert!(!is_new_only_path(uri), "{uri}");
+        }
+    }
+
+    #[test]
+    fn new_only_paths_get_new_whatever_the_variant() {
+        let classic_bucket = format!("mg_vid={}", visitor_in_bucket(9999));
+        let chose_classic = format!("{classic_bucket}; mg_variant=classic");
+        let googlebot = Request {
+            user_agent: Some("Mozilla/5.0 (compatible; Googlebot/2.1)"),
+            ..page("/courses/cs-300/programming-ii", None)
+        };
+        for request in [
+            page("/instructors/abc123/jane-doe", Some(&classic_bucket)),
+            page("/courses/cs-300", Some(&chose_classic)),
+            page("/timeframe", Some(&classic_bucket)),
+            googlebot,
+        ] {
+            let serve = served(decide(&config("1"), &request, FRESH));
+            assert_eq!(
+                (serve.variant, serve.reason),
+                (Variant::New, Reason::V2Only),
+                "{}",
+                request.uri
+            );
+        }
+        // Shared paths still follow the bucket and the choice.
+        let serve = served(decide(
+            &config("1"),
+            &page(COURSE_UUID, Some(&classic_bucket)),
+            FRESH,
+        ));
+        assert_eq!(
+            (serve.variant, serve.reason),
+            (Variant::Classic, Reason::Bucket)
+        );
+        let serve = served(decide(
+            &config("100"),
+            &page("/search", Some(&chose_classic)),
+            FRESH,
+        ));
+        assert_eq!(
+            (serve.variant, serve.reason),
+            (Variant::Classic, Reason::Choice)
+        );
+    }
+
+    #[test]
+    fn a_new_only_path_hands_out_ids_like_any_page() {
+        let serve = served(decide(&config("1"), &page("/lang?to=zh", None), FRESH));
+        assert_eq!(serve.visitor.as_deref(), Some(FRESH));
+        assert!(
+            serve
+                .set_cookie
+                .is_some_and(|c| c.starts_with("mg_vid=ffff"))
+        );
+        let crawler = Request {
+            user_agent: Some("Mozilla/5.0 (compatible; bingbot/2.0)"),
+            ..page("/subjects", None)
+        };
+        let serve = served(decide(&config("1"), &crawler, FRESH));
+        assert_eq!((serve.visitor, serve.set_cookie), (None, None));
+    }
+
+    #[test]
+    fn the_choice_parameter_still_redirects_on_a_new_only_path() {
+        match decide(
+            &config("1"),
+            &page("/instructors?letter=M&variant=classic", None),
+            FRESH,
+        ) {
+            Decision::Redirect {
+                location,
+                set_cookie,
+            } => {
+                assert_eq!(location, "/instructors?letter=M");
+                assert!(
+                    set_cookie.starts_with("mg_variant=classic;"),
+                    "{set_cookie}"
+                );
+            }
+            other @ Decision::Serve(_) => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn forcing_classic_covers_new_only_paths_but_not_a_new_choice() {
+        let forced = Config::parse("100", "classic", "s1").unwrap();
+        let serve = served(decide(&forced, &page("/courses/cs-300", None), FRESH));
+        assert_eq!(
+            (serve.variant, serve.reason),
+            (Variant::Classic, Reason::Forced)
+        );
+        let serve = served(decide(
+            &forced,
+            &page("/courses/cs-300", Some("mg_variant=new")),
+            FRESH,
+        ));
+        assert_eq!(
+            (serve.variant, serve.reason),
+            (Variant::New, Reason::Choice)
+        );
     }
 
     #[test]

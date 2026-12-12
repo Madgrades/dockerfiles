@@ -57,6 +57,13 @@ variant and any cookie to set, and Caddy proxies to that variant.
 - `split/golden.json` pins the hash with vectors computed independently
   (Python's hashlib), so a later implementation in api-v2 can prove it
   assigns the same buckets.
+- Paths classic has no route for (`/courses/<code>`, `/instructors/...`,
+  `/timeframe`, `/lang`, robots.txt and the rest in `split.rs`) get new
+  for every visitor and crawler, logged with reason `v2_only` and left out
+  of the rollout's comparisons (Madgrades/madgrades.com#756). Classic
+  answers them with its app shell behind a 200, a soft 404, and they have
+  no classic version to compare against. `ROLLOUT_FORCE=classic` still
+  covers them, since it is the rollback.
 
 ## A deploy checks .env against one list of variables (2026-12)
 
