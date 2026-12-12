@@ -23,6 +23,34 @@ HERE = Path(__file__).resolve().parent
 PORT = int(os.environ.get("SPLIT_TEST_PORT", "18380"))
 BROWSER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36"
 PAGE = "text/html,application/xhtml+xml,*/*;q=0.8"
+GOOGLEBOT = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+# A classic course URL: v1 routes /courses/<uuid>.
+COURSE_UUID = "/courses/c1cbd1a3-2c37-3b5b-9e44-8f0b5a5a5c10"
+# Paths classic has no route for, which new serves whatever the variant.
+NEW_ONLY = [
+    "/courses/cs-300",
+    "/courses/cs-300/programming-ii",
+    "/instructors/abc123/jane-doe",
+    "/instructors?letter=M",
+    "/subjects/266/computer-sciences",
+    "/terms/fall-2024",
+    "/timeframe?to=recent",
+    "/lang?to=zh",
+    "/whats-new",
+    "/robots.txt",
+    "/sitemap.xml",
+    "/.well-known/traffic-advice",
+]
+# Classic's own routes and files.
+CLASSIC_ROUTES = [
+    "/",
+    COURSE_UUID,
+    "/explore/courses?page=2",
+    "/search?query=math",
+    "/about",
+    "/toggle_dev",
+    "/manifest.json",
+]
 
 
 def compose(*args: str, **env: str) -> None:
@@ -93,6 +121,37 @@ def get(path: str, cookie: str = "", accept: str = "*/*", agent: str = BROWSER, 
         return Answer(error.code, error.headers, error.read().decode())
 
 
+_classic_bucket = []
+
+
+def classic_bucket_visitor() -> str:
+    """A visitor id the split put in classic's bucket at this percent."""
+    while not _classic_bucket:
+        answer = get("/", accept=PAGE)
+        if answer.variant == "classic":
+            _classic_bucket.append(answer.cookies()["mg_vid"])
+    return _classic_bucket[0]
+
+
+def logged(uri: str) -> dict:
+    """The split access log's entry for the request to this URI."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        log = subprocess.run(
+            ["docker", "compose", "exec", "-T", "caddy", "cat", "/data/logs/split.log"],
+            cwd=HERE,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        for line in log.splitlines():
+            entry = json.loads(line)
+            if entry.get("request", {}).get("uri") == uri:
+                return entry
+        time.sleep(0.2)
+    raise AssertionError(f"no log entry for {uri}")
+
+
 class AtTenPercent(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -116,7 +175,7 @@ class AtTenPercent(unittest.TestCase):
         for _ in range(20):
             first = get("/", accept=PAGE)
             cookie = f"mg_vid={first.cookies()['mg_vid']}"
-            for path in ["/search?query=math", "/courses/abc", "/", "/about"]:
+            for path in ["/search?query=math", COURSE_UUID, "/", "/about"]:
                 again = get(path, cookie=cookie, accept=PAGE)
                 self.assertEqual(again.variant, first.variant, path)
                 self.assertNotIn("mg_vid", again.cookies())
@@ -142,6 +201,49 @@ class AtTenPercent(unittest.TestCase):
                 answer = get("/", accept=PAGE, agent=agent)
                 self.assertEqual(answer.variant, "classic")
                 self.assertEqual(answer.cookies(), {})
+
+    def test_new_only_paths_get_new_whatever_the_variant(self):
+        vid = get("/", cookie="mg_variant=classic", accept=PAGE).cookies()["mg_vid"]
+        visitors = {
+            "classic choice": dict(cookie=f"mg_vid={vid}; mg_variant=classic"),
+            "classic bucket": dict(cookie=f"mg_vid={classic_bucket_visitor()}"),
+            "crawler": dict(agent=GOOGLEBOT),
+        }
+        for who, how in visitors.items():
+            for path in NEW_ONLY:
+                answer = get(path, accept=PAGE, **how)
+                self.assertEqual((answer.status, answer.variant), (200, "new"), f"{who} {path}")
+                self.assertEqual(answer.headers["X-Madgrades-Variant"], "new", f"{who} {path}")
+                self.assertNotIn("mg_vid", answer.cookies(), f"{who} {path}")
+
+    def test_classic_routes_stay_classic_for_classic_visitors(self):
+        for how in [
+            dict(cookie="mg_variant=classic"),
+            dict(cookie=f"mg_vid={classic_bucket_visitor()}"),
+            dict(agent=GOOGLEBOT),
+        ]:
+            for path in CLASSIC_ROUTES:
+                answer = get(path, accept=PAGE, **how)
+                self.assertEqual(answer.variant, "classic", f"{how} {path}")
+
+    def test_the_choice_still_redirects_on_a_new_only_path(self):
+        answer = get("/instructors?letter=M&variant=classic", accept=PAGE)
+        self.assertEqual(answer.status, 302)
+        self.assertEqual(answer.headers["Location"], "/instructors?letter=M")
+        self.assertEqual(answer.cookies(), {"mg_variant": "classic"})
+        answer = get("/about?variant=new", accept=PAGE)
+        self.assertEqual((answer.status, answer.headers["Location"]), (302, "/about"))
+        self.assertEqual(get("/about", cookie="mg_variant=new", accept=PAGE).variant, "new")
+
+    def test_new_only_requests_are_logged_with_their_own_reason(self):
+        marker = "/timeframe?log-check=" + str(time.time_ns())
+        get(marker, cookie=f"mg_vid={classic_bucket_visitor()}", accept=PAGE)
+        entry = logged(marker)
+        self.assertEqual((entry["variant"], entry["reason"]), ("new", "v2_only"))
+        marker = COURSE_UUID + "?log-check=" + str(time.time_ns())
+        get(marker, cookie=f"mg_vid={classic_bucket_visitor()}", accept=PAGE)
+        entry = logged(marker)
+        self.assertEqual((entry["variant"], entry["reason"]), ("classic", "bucket"))
 
     def test_each_variants_own_paths_skip_the_decider(self):
         self.assertEqual(get("/_astro/page.js").variant, "new")
@@ -204,6 +306,9 @@ class Forced(unittest.TestCase):
     def test_everyone_gets_classic_but_an_explicit_choice(self):
         for _ in range(50):
             self.assertEqual(get("/", accept=PAGE).variant, "classic")
+        # Forcing classic is the rollback, so it covers new-only paths too.
+        for path in NEW_ONLY:
+            self.assertEqual(get(path, accept=PAGE).variant, "classic", path)
         self.assertEqual(get("/", cookie="mg_variant=new", accept=PAGE).variant, "new")
 
 

@@ -38,7 +38,7 @@ docker compose up -d
 | `api-v2` | always | The v2 API, with `api-v2/public.textproto` (public API, sign-in, `/v1` forwarded to `api`) or `api-v2/internal.textproto` (only the site calls it). |
 | `deployer` | always | Deploys each new commit of the checkout (below). |
 | `site` | `site` | site-v2, calling api-v2. |
-| `split` | `split` | During the v2 rollout: decides for Caddy whether each request to `MADGRADES_SPLIT_HOST` gets classic (v1, from `MADGRADES_V1_ORIGIN`) or new (the site). Its settings, `ROLLOUT_NEW_PERCENT` and `ROLLOUT_FORCE`, are pinned in `compose.production.yml`. |
+| `split` | `split` | During the v2 rollout: decides for Caddy whether each request to `MADGRADES_SPLIT_HOST` gets classic (v1, from `MADGRADES_V1_ORIGIN`) or new (the site); paths only new has get new whatever the variant. Its settings, `ROLLOUT_NEW_PERCENT` and `ROLLOUT_FORCE`, are pinned in `compose.production.yml`. |
 | `api`, `database`, `elasticsearch` | `v1` | The Rails v1 API and its databases. |
 | `fetch-seed-data`, `migrate`, `seed` | `v1-jobs` | v1's one-off jobs, which the deployer runs. |
 | `tune-routes` | `tune-routes` | Raises the host's initial TCP window to `MADGRADES_INITCWND` packets on its default IPv4 and IPv6 routes, every few minutes (host network, `NET_ADMIN`). |
