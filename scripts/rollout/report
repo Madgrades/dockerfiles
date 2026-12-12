@@ -3,12 +3,23 @@
 
 Reads the JSON lines Caddy writes for MADGRADES_SPLIT_HOST (caddy/Caddyfile,
 `log split`) and prints, for classic and new: requests, the 5xx and 404
-rates, the upstream's p50, p75 and p95 time, requests per visitor, and a
-sample ratio mismatch check on bucketed visitors against the share they were
-assigned at. The log stays on the host; run this there:
+rates, the upstream's p50, p75 and p95 time, requests per visitor, the share
+of new-variant visitors who chose classic afterwards, and a sample ratio
+mismatch check on randomly assigned visitors against the share they were
+assigned at. Requests for v2-only paths (reason v2_only) appear only in the
+table of reasons. The log stays on the host; run this there:
 
     docker compose exec -T caddy sh -c 'cat /data/logs/split*.log' \\
       | scripts/rollout/report --since 2026-12-20T00:00 --new-percent 1
+
+Left out of every number, and counted at the end:
+- our own agents and checks: requests with the check cookie
+  (madgrades_check, any value; README.md, "Our own traffic");
+- visitor ids that ever asked for ?staging=1, which only we use;
+- requests with no visitor id that didn't ask for a page (scripts, crawlers,
+  and the assets pages load before they have an id). Lines logged before
+  2026-12-12 have no `page` field, so all their requests without an id are
+  left out.
 
 Standard library only. Times are UTC.
 """
@@ -19,8 +30,26 @@ import json
 import math
 import sys
 from collections import defaultdict
+from dataclasses import dataclass
 
 VARIANTS = ("classic", "new")
+# How a new-variant visitor got there: randomly assigned, or opted in
+# (?variant=new, which the beta's redirect adds).
+COHORTS = (("bucket", "randomly assigned"), ("choice", "opted in"))
+# Paths only v2 has, sent there whatever the visitor's variant, mostly for
+# classic visitors and crawlers: in the reasons table, not in a variant's
+# numbers or visitors.
+V2_ONLY = "v2_only"
+
+
+@dataclass
+class Request:
+    ts: float
+    variant: str
+    reason: str
+    visitor: str
+    status: int
+    upstream_ms: float | None
 
 
 def parse_time(text: str) -> float:
@@ -49,13 +78,18 @@ def srm(counts: dict[str, int], new_share: float) -> tuple[float, float] | None:
     return chi2, math.erfc(math.sqrt(chi2 / 2))
 
 
+def asks_for_staging(uri: str) -> bool:
+    query = uri.partition("?")[2]
+    return "staging=1" in query.split("&")
+
+
 def summarize(lines, since: float | None, until: float | None):
-    stats = {
-        v: {"requests": 0, "5xx": 0, "404": 0, "upstream": [], "visitors": set()}
-        for v in VARIANTS
-    }
-    bucketed = {v: set() for v in VARIANTS}
-    reasons = defaultdict(int)
+    """The requests to count, and what was left out and why."""
+    kept: list[Request] = []
+    # Requests by visitor id, until we know whether the id is ours.
+    by_visitor: dict[str, list[Request]] = defaultdict(list)
+    staging_visitors: set[str] = set()
+    excluded: dict[str, int] = defaultdict(int)
     # ?variant= choices, answered with a redirect before any variant.
     choices = {v: 0 for v in VARIANTS}
     skipped = 0
@@ -66,36 +100,102 @@ def summarize(lines, since: float | None, until: float | None):
             skipped += 1
             continue
         ts = entry.get("ts")
-        if isinstance(ts, (int, float)) and (since is None or ts >= since) and (until is None or ts < until):
-            uri = entry.get("request", {}).get("uri", "")
-            if entry.get("status") == 302:
-                for v in VARIANTS:
-                    if f"variant={v}" in uri:
-                        choices[v] += 1
-        variant = entry.get("variant")
-        if variant not in VARIANTS or not isinstance(ts, (int, float)):
+        if not isinstance(ts, (int, float)):
             skipped += 1
             continue
-        if (since is not None and ts < since) or (until is not None and ts >= until):
-            continue
-        row = stats[variant]
-        row["requests"] += 1
-        status = entry.get("status", 0)
-        if 500 <= status < 600:
-            row["5xx"] += 1
-        if status == 404:
-            row["404"] += 1
-        upstream = entry.get("upstream_ms")
-        if isinstance(upstream, (int, float)):
-            row["upstream"].append(float(upstream))
+        uri = entry.get("request", {}).get("uri", "")
         visitor = entry.get("visitor") or ""
+        # Any request at all, in range or not, marks an id as ours.
+        if visitor and asks_for_staging(uri):
+            staging_visitors.add(visitor)
+        in_range = (since is None or ts >= since) and (until is None or ts < until)
+        if not in_range:
+            continue
+        if entry.get("check") == "yes":
+            excluded["check cookie"] += 1
+            continue
+        if entry.get("status") == 302:
+            for v in VARIANTS:
+                if f"variant={v}" in uri:
+                    choices[v] += 1
+        variant = entry.get("variant")
+        if variant not in VARIANTS:
+            skipped += 1
+            continue
+        if not visitor and entry.get("page") != "yes":
+            excluded["no visitor id, not a page"] += 1
+            continue
+        upstream = entry.get("upstream_ms")
+        request = Request(
+            ts=float(ts),
+            variant=variant,
+            reason=entry.get("reason") or "path",
+            visitor=visitor,
+            status=entry.get("status", 0),
+            upstream_ms=float(upstream) if isinstance(upstream, (int, float)) else None,
+        )
         if visitor:
-            row["visitors"].add(visitor)
-        reason = entry.get("reason") or "path"
-        reasons[(variant, reason)] += 1
-        if reason == "bucket" and visitor:
-            bucketed[variant].add(visitor)
-    return stats, bucketed, reasons, choices, skipped
+            by_visitor[visitor].append(request)
+        else:
+            kept.append(request)
+    for visitor, requests in by_visitor.items():
+        if visitor in staging_visitors:
+            excluded["visitor asked for ?staging=1"] += len(requests)
+        else:
+            kept.extend(requests)
+    return kept, excluded, choices, skipped
+
+
+def variant_stats(requests: list[Request]):
+    stats = {
+        v: {"requests": 0, "5xx": 0, "404": 0, "upstream": [], "visitors": set()}
+        for v in VARIANTS
+    }
+    reasons: dict[tuple[str, str], int] = defaultdict(int)
+    for r in requests:
+        reasons[(r.variant, r.reason)] += 1
+        if r.reason == V2_ONLY:
+            continue
+        row = stats[r.variant]
+        row["requests"] += 1
+        if 500 <= r.status < 600:
+            row["5xx"] += 1
+        if r.status == 404:
+            row["404"] += 1
+        if r.upstream_ms is not None:
+            row["upstream"].append(r.upstream_ms)
+        if r.visitor:
+            row["visitors"].add(r.visitor)
+    return stats, reasons
+
+
+def bucketed_visitors(requests: list[Request]) -> dict[str, set[str]]:
+    """Randomly assigned visitors by the variant their bucket gave them."""
+    bucketed: dict[str, set[str]] = {v: set() for v in VARIANTS}
+    for r in requests:
+        if r.reason == "bucket" and r.visitor:
+            bucketed[r.variant].add(r.visitor)
+    return bucketed
+
+
+def opt_outs(requests: list[Request]) -> dict[str, tuple[int, int]]:
+    """For each cohort of new-variant visitors, by how they first got new:
+    how many there were, and how many chose classic (?variant=classic,
+    then served classic by choice) after that."""
+    first_new: dict[str, Request] = {}
+    for r in sorted(requests, key=lambda r: r.ts):
+        if r.visitor and r.variant == "new" and r.reason != V2_ONLY and r.visitor not in first_new:
+            first_new[r.visitor] = r
+    left: set[str] = set()
+    for r in requests:
+        start = first_new.get(r.visitor)
+        if start is not None and r.variant == "classic" and r.reason == "choice" and r.ts > start.ts:
+            left.add(r.visitor)
+    result = {}
+    for reason, _ in COHORTS:
+        cohort = {v for v, r in first_new.items() if r.reason == reason}
+        result[reason] = (len(cohort), len(cohort & left))
+    return result
 
 
 def pct(part: int, whole: int) -> str:
@@ -104,6 +204,62 @@ def pct(part: int, whole: int) -> str:
 
 def ms(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.0f} ms"
+
+
+def report(lines, since: float | None, until: float | None, new_percent: float) -> str:
+    requests, excluded, choices, skipped = summarize(lines, since, until)
+    stats, reasons = variant_stats(requests)
+    out: list[str] = [f"{'':24}{'classic':>22}{'new':>22}"]
+
+    def row(label, cell):
+        out.append(f"{label:24}" + "".join(f"{cell(stats[v]):>22}" for v in VARIANTS))
+
+    total = sum(s["requests"] for s in stats.values())
+    row("requests", lambda s: pct(s["requests"], total))
+    row("5xx rate", lambda s: pct(s["5xx"], s["requests"]))
+    row("404 rate", lambda s: pct(s["404"], s["requests"]))
+    for share in (0.5, 0.75, 0.95):
+        row(
+            f"upstream p{int(share * 100)}",
+            lambda s, share=share: ms(percentile(sorted(s["upstream"]), share)),
+        )
+    row("visitors", lambda s: str(len(s["visitors"])))
+    row(
+        "requests per visitor",
+        lambda s: f"{s['requests'] / len(s['visitors']):.1f}" if s["visitors"] else "n/a",
+    )
+    out += ["", "why each request got its variant:"]
+    all_requests = sum(reasons.values())
+    for (variant, reason), count in sorted(reasons.items()):
+        out.append(f"  {variant:8} {reason:12} {pct(count, all_requests)}")
+    out += ["", "new-variant visitors who chose classic afterwards:"]
+    left_new = opt_outs(requests)
+    for reason, label in COHORTS:
+        cohort, left = left_new[reason]
+        out.append(f"  {label:18} {pct(left, cohort)} of {cohort}")
+    out.append(f"?variant= redirects: classic {choices['classic']}, new {choices['new']}")
+    out.append("")
+    bucketed = bucketed_visitors(requests)
+    counts = {v: len(bucketed[v]) for v in VARIANTS}
+    result = srm(counts, new_percent / 100)
+    if result is None:
+        out.append("sample ratio: needs randomly assigned visitors and a share between 0 and 100")
+    else:
+        chi2, p = result
+        seen = counts["new"] / (counts["new"] + counts["classic"])
+        verdict = "MISMATCH: stop and investigate" if p < 0.001 else "ok"
+        out.append(
+            f"sample ratio: new {100 * seen:.2f}% of {counts['new'] + counts['classic']} "
+            f"randomly assigned visitors, assigned {new_percent:g}%; "
+            f"chi-square {chi2:.2f}, p {p:.4f}: {verdict}"
+        )
+    if excluded:
+        out += ["", "left out:"]
+        for why, count in sorted(excluded.items()):
+            out.append(f"  {why:30} {count}")
+    if skipped:
+        out.append(f"skipped {skipped} lines without a variant")
+    return "\n".join(out)
 
 
 def main() -> int:
@@ -128,53 +284,7 @@ def main() -> int:
             with open(path, encoding="utf-8") as file:
                 yield from file
 
-    stats, bucketed, reasons, choices, skipped = summarize(lines(), since, until)
-    print(f"{'':24}{'classic':>22}{'new':>22}")
-
-    def row(label, cell):
-        print(f"{label:24}" + "".join(f"{cell(stats[v]):>22}" for v in VARIANTS))
-
-    total = sum(s["requests"] for s in stats.values())
-    row("requests", lambda s: pct(s["requests"], total))
-    row("5xx rate", lambda s: pct(s["5xx"], s["requests"]))
-    row("404 rate", lambda s: pct(s["404"], s["requests"]))
-    for share in (0.5, 0.75, 0.95):
-        row(
-            f"upstream p{int(share * 100)}",
-            lambda s, share=share: ms(percentile(sorted(s["upstream"]), share)),
-        )
-    row("visitors", lambda s: str(len(s["visitors"])))
-    row(
-        "requests per visitor",
-        lambda s: f"{s['requests'] / len(s['visitors']):.1f}" if s["visitors"] else "n/a",
-    )
-    print()
-    print("why each request got its variant:")
-    for (variant, reason), count in sorted(reasons.items()):
-        print(f"  {variant:8} {reason:12} {pct(count, total)}")
-    print()
-    new_visitors = len(stats["new"]["visitors"])
-    print(
-        f"opt-outs (?variant=classic): {choices['classic']}, "
-        f"{pct(choices['classic'], new_visitors).split(' ')[0]} of the new variant's visitors"
-    )
-    print(f"opt-ins (?variant=new): {choices['new']}")
-    print()
-    counts = {v: len(bucketed[v]) for v in VARIANTS}
-    result = srm(counts, args.new_percent / 100)
-    if result is None:
-        print("sample ratio: needs bucketed visitors and a share between 0 and 100")
-    else:
-        chi2, p = result
-        seen = counts["new"] / (counts["new"] + counts["classic"])
-        verdict = "MISMATCH: stop and investigate" if p < 0.001 else "ok"
-        print(
-            f"sample ratio: new {100 * seen:.2f}% of {counts['new'] + counts['classic']} "
-            f"bucketed visitors, assigned {args.new_percent:g}%; "
-            f"chi-square {chi2:.2f}, p {p:.4f}: {verdict}"
-        )
-    if skipped:
-        print(f"skipped {skipped} lines without a variant")
+    print(report(lines(), since, until, args.new_percent))
     return 0
 
 

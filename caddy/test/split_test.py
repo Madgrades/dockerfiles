@@ -272,6 +272,31 @@ class AtTenPercent(unittest.TestCase):
         classic = [get("/", accept=PAGE, extra={"X-Rollout-Variant": "new"}).variant for _ in range(40)]
         self.assertIn("classic", classic)
 
+    def test_the_log_marks_our_checks_and_pages_without_the_cookie_value(self):
+        get("/about?log=check", cookie="madgrades_check=not-a-real-key", accept=PAGE)
+        get("/about?log=visitor", accept=PAGE)
+        get("/_astro/log.js?log=asset")
+        lines = {}
+        deadline = time.monotonic() + 10
+        while len(lines) < 3 and time.monotonic() < deadline:
+            log = subprocess.run(
+                ["docker", "compose", "exec", "-T", "caddy", "cat", "/data/logs/split.log"],
+                cwd=HERE,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+            self.assertNotIn("not-a-real-key", log)
+            for line in log.splitlines():
+                entry = json.loads(line)
+                uri = entry.get("request", {}).get("uri", "")
+                if "log=" in uri:
+                    lines[uri.split("log=")[1]] = entry
+            time.sleep(0.2)
+        self.assertEqual((lines["check"].get("check"), lines["check"].get("page")), ("yes", "yes"))
+        self.assertEqual((lines["visitor"].get("check"), lines["visitor"].get("page")), (None, "yes"))
+        self.assertEqual((lines["asset"].get("check"), lines["asset"].get("page")), (None, None))
+
 
 class Forced(unittest.TestCase):
     @classmethod
