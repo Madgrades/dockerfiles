@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Opens a PR pinning a course-db release as the data api-v2 serves on one
+# environment, with auto-merge on, from a checkout of this repo (README.md,
+# "Continuous deployment of course data"). course-db's release workflow runs
+# it for the beta once a release passes its gates, and its promote workflow
+# for production once the beta has served the release and a canary against
+# the beta passes. GH_TOKEN must be able to push here and open pull requests.
+#
+#   scripts/pin-course-db db-2026-12-13-6da653d beta|production
+#
+# It pins only a release whose gate report says it passed, and only one newer
+# than the pinned release and than every open automatic pin for that
+# environment, so a run that finishes late never goes back; it closes the
+# older automatic pins it supersedes. Rolling back is reverting a pin by hand.
+set -euo pipefail
+
+tag=$1 env=$2
+repo=Madgrades/madgrades-course-db
+file=compose.$env.yml
+prefix=auto-pin-course-db-$env-
+pattern='^( *MADGRADES_COURSE_DB_RELEASE: )db-[^ ]*$'
+
+[[ $env == beta || $env == production ]] || { echo "not an environment: $env" >&2; exit 1; }
+[[ $tag =~ ^db-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9a-f]{7}$ ]] || { echo "not a release tag: $tag" >&2; exit 1; }
+[[ $(grep -cE "$pattern" "$file") == 1 ]] || { echo "$file has no single course-db pin" >&2; exit 1; }
+
+pinned=$(grep -E "$pattern" "$file" | sed -E 's/^ *MADGRADES_COURSE_DB_RELEASE: //')
+if [[ $pinned == "$tag" ]]; then
+  echo "course-db $tag is already pinned on $env"
+  exit 0
+fi
+
+# Only a release the gates passed: the verifier's JSON report, attached to
+# every gated release, says so.
+report=$(mktemp)
+trap 'rm -f "$report"' EXIT
+gh release download "$tag" --repo "$repo" --pattern verify-report.json --output "$report" --clobber \
+  || { echo "$tag has no verify-report.json: it wasn't gated" >&2; exit 1; }
+[[ $(jq -r .passed "$report") == true ]] || { echo "$tag's gates didn't pass" >&2; exit 1; }
+
+created() { gh api "repos/$repo/releases/tags/$1" --jq .created_at; }
+tag_at=$(created "$tag")
+if [[ $(created "$pinned") > $tag_at ]]; then
+  echo "course-db $tag is older than the pinned $pinned on $env; leaving the pin"
+  exit 0
+fi
+
+# Open automatic pins for this environment, by branch name (the prefix and
+# the tag).
+for other in $(gh pr list --repo Madgrades/dockerfiles --state open --json headRefName \
+    --jq ".[].headRefName | select(startswith(\"$prefix\"))"); do
+  other_tag=${other#"$prefix"}
+  [[ $other_tag == "$tag" ]] && continue
+  if [[ $(created "$other_tag") > $tag_at ]]; then
+    echo "the open pin $other is newer than $tag; leaving it"
+    exit 0
+  fi
+done
+
+branch=$prefix$tag
+if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+  echo "$branch is already pushed"
+else
+  sed -i -E "s|$pattern|\\1$tag|" "$file"
+  git switch -c "$branch"
+  git -c user.name='madgrades-automator[bot]' \
+    -c user.email='245972076+madgrades-automator[bot]@users.noreply.github.com' \
+    commit -q -m "Pin course-db $tag on the $env" -m "Serves the course data release $repo@$tag on the $env, from $pinned.
+It passed course-db's release gates (vet_db_pr.py and madgrades-verifier)$(
+  [[ $env == production ]] && echo ", and the beta has served it with a canary check passing")." -- "$file"
+  git push -q origin "$branch"
+fi
+
+# Older automatic pins for this environment would conflict with this one or
+# merge after it and go back.
+gh pr list --repo Madgrades/dockerfiles --state open --json number,headRefName \
+  --jq ".[] | select(.headRefName | startswith(\"$prefix\")) | select(.headRefName != \"$branch\") | .number" \
+  | while read -r number; do
+      gh pr close "$number" --repo Madgrades/dockerfiles --delete-branch \
+        --comment "Superseded by the pin of course-db $tag."
+    done
+
+url=$(gh pr list --repo Madgrades/dockerfiles --head "$branch" --state open --json url --jq '.[0].url')
+if [[ -z $url ]]; then
+  url=$(gh pr create --repo Madgrades/dockerfiles --base main --head "$branch" \
+    --title "Pin course-db $tag on the $env" \
+    --body "Serves [$repo@$tag](https://github.com/$repo/releases/tag/$tag) on the $env, from $pinned. Its gate reports (vet scorecard and verifier report) are attached to the release.
+
+Opened by course-db's $([[ $env == beta ]] && echo release || echo promote) workflow; merges itself once this repo's checks pass. Rolling back is reverting this PR.")
+fi
+gh pr merge "$url" --auto --squash --delete-branch
+echo "Pinned course-db $tag on $env: $url"

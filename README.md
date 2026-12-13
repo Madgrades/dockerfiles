@@ -146,6 +146,43 @@ From a merge on madgrades.com to live: main's `v2` run (about 10 to 12
 minutes), the pin PR (about 1), then the deployer's next pull (up to
 `MADGRADES_DEPLOY_INTERVAL`) and the rollout (under a minute).
 
+### Continuous deployment of course data
+
+api-v2 serves the course-db release that `MADGRADES_COURSE_DB_RELEASE`
+names in `compose.<environment>.yml`. With it unset, api-v2 follows
+course-db's newest full release, as before the pins.
+
+1. Each course-db release runs its gates before it is published: the
+   database checks (`scripts/vet_db_pr.py` against the previous release)
+   and madgrades-verifier (CSV gates, a census of the database against the
+   CSVs, and live canaries against api-v2 and site-v2 booted from the
+   images `compose.beta.yml` pins). A failed gate publishes nothing.
+2. A release that passes is published as a pre-release with both reports
+   attached, so nothing that follows the newest release picks it up, and
+   course-db's release workflow runs `scripts/pin-course-db <tag> beta`
+   here: a PR moving the beta's pin, with auto-merge on. The script pins
+   only a release whose `verify-report.json` says it passed, only one newer
+   than the pinned release and than every open automatic pin, and closes
+   the older automatic pins it supersedes.
+3. Like an image pin, a PR that only moves data pins skips the stack-tools
+   build and the split tests, so it merges itself in about a minute. The
+   deployer rolls api-v2, and the site with it; the new api-v2 reports
+   healthy only once it has downloaded and opened the pinned release, so
+   the old one serves until then.
+4. Every hour, course-db's promote workflow looks at the beta's pin. Once it
+   has been on `main` for an hour, it runs the verifier's canaries against
+   the beta itself, with that release. If they pass, it runs
+   `scripts/pin-course-db <tag> production`.
+
+Rolling data back is reverting the pin's PR (or editing the pin by hand):
+api-v2 keeps the release it served before on disk, so it switches back
+without a download.
+
+From a course-db merge to the beta: the release build and its gates (about
+15 to 20 minutes), the pin PR (about 1), then the deployer's next pull and
+api-v2's download. To production: about an hour to 2 more, the soak plus
+the next hourly promote run.
+
 `MADGRADES_ENV` (`beta` or `production`) is pinned for the site and the
 deployer in `compose.<environment>.yml`, not in `.env`, so no host can leave
 it out.

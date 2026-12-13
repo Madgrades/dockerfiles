@@ -14,10 +14,11 @@ concurrency:
   group: stack-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # A pull request that only moves api-v2 or site-v2 pins, as the automatic
-  # pins from madgrades.com do, changes nothing the image build or the
-  # split tests cover, so those jobs pass at once and a pin merges in about
-  # a minute. Compose config still checks every environment's files.
+  # A pull request that only moves api-v2 or site-v2 pins, or course-db data
+  # pins, as the automatic pins from madgrades.com and course-db do, changes
+  # nothing the image build or the split tests cover, so those jobs pass at
+  # once and a pin merges in about a minute. Compose config still checks
+  # every environment's files.
   changes:
     name: Changes
     runs-on: ubuntu-latest
@@ -40,7 +41,8 @@ jobs:
           other=$(grep -vxE 'compose\.(beta|production)\.yml' <<<"$files" || true)
           lines=$(git diff -U0 HEAD^1 HEAD -- compose.beta.yml compose.production.yml \
             | grep -E '^[+-]' | grep -vE '^(\+\+\+|---) ' || true)
-          moved=$(grep -vE '^[+-] *image: ghcr\.io/madgrades/(api-v2|site-v2):sha-[0-9a-f]{40}@sha256:[0-9a-f]{64}$' <<<"$lines" || true)
+          moved=$(grep -vE '^[+-] *image: ghcr\.io/madgrades/(api-v2|site-v2):sha-[0-9a-f]{40}@sha256:[0-9a-f]{64}$' <<<"$lines" \
+            | grep -vE '^[+-] *MADGRADES_COURSE_DB_RELEASE: db-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9a-f]{7}$' || true)
           if [[ -z $other && -n $lines && -z $moved ]]; then
             echo "Only image pins changed"
             echo "pins_only=true" >>"$GITHUB_OUTPUT"
