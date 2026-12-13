@@ -150,15 +150,17 @@ minutes), the pin PR (about 1), then the deployer's next pull (up to
 
 api-v2 serves the course-db release that `MADGRADES_COURSE_DB_RELEASE`
 names in `compose.<environment>.yml`. With it unset, api-v2 follows
-course-db's newest full release, as before the pins.
+course-db's latest release, as before the pins; course-db marks a release
+the latest once production pins it.
 
 1. Each course-db release runs its gates before it is published: the
    database checks (`scripts/vet_db_pr.py` against the previous release)
    and madgrades-verifier (CSV gates, a census of the database against the
    CSVs, and live canaries against api-v2 and site-v2 booted from the
    images `compose.beta.yml` pins). A failed gate publishes nothing.
-2. A release that passes is published as a pre-release with both reports
-   attached, so nothing that follows the newest release picks it up, and
+2. A release that passes is published, marked as not GitHub's latest
+   release, with both reports attached, so nothing that follows the latest
+   release picks it up early, and
    course-db's release workflow runs `scripts/pin-course-db <tag> beta`
    here: a PR moving the beta's pin, with auto-merge on. The script pins
    only a release whose `verify-report.json` says it passed, only one newer
