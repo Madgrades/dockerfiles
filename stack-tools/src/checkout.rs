@@ -115,17 +115,59 @@ impl Checkout {
         String::from_utf8(out.stdout).with_context(|| format!("{path} at {rev} isn't UTF-8"))
     }
 
-    /// The last `limit` commits that changed `path`, newest first.
-    pub fn revisions(&self, path: &str, limit: usize) -> anyhow::Result<Vec<String>> {
+    /// Every commit on the checked-out branch's first-parent line that
+    /// changed any of `paths`, newest first: the states the branch was
+    /// deployed in, not those of branches merged into it.
+    pub fn revisions(&self, paths: &[&str]) -> anyhow::Result<Vec<String>> {
         let out = self
             .git()
-            .args(["log", "--format=%H", "-n", &limit.to_string(), "--", path])
+            .args(["log", "--first-parent", "--format=%H", "--"])
+            .args(paths)
             .output()
             .context("could not run git log")?;
         if !out.status.success() {
-            bail!("git log {path} failed: {}", out.status);
+            bail!("git log {paths:?} failed: {}", out.status);
         }
         Ok(compose::lines(&String::from_utf8_lossy(&out.stdout)))
+    }
+
+    /// Whether the checkout's history is cut short (`git clone --depth`),
+    /// so its oldest commits aren't the repo's.
+    pub fn is_shallow(&self) -> anyhow::Result<bool> {
+        let out = self
+            .git()
+            .args(["rev-parse", "--is-shallow-repository"])
+            .output()
+            .context("could not run git rev-parse")?;
+        if !out.status.success() {
+            bail!(
+                "git rev-parse --is-shallow-repository failed: {}",
+                out.status
+            );
+        }
+        match String::from_utf8_lossy(&out.stdout).trim() {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            other => bail!("git rev-parse --is-shallow-repository said {other:?}"),
+        }
+    }
+
+    /// The text of `path` at `rev`, or `None` when `rev` has no such file.
+    /// Fails on any other error, unlike a failed [`Self::show`], which
+    /// can't tell the two apart.
+    pub fn show_if_present(&self, rev: &str, path: &str) -> anyhow::Result<Option<String>> {
+        let out = self
+            .git()
+            .args(["ls-tree", "--name-only", rev, "--", path])
+            .output()
+            .context("could not run git ls-tree")?;
+        if !out.status.success() {
+            bail!("git ls-tree {rev} {path} failed: {}", out.status);
+        }
+        if compose::lines(&String::from_utf8_lossy(&out.stdout)).is_empty() {
+            return Ok(None);
+        }
+        self.show(rev, path).map(Some)
     }
 
     /// The commit the checkout is at.

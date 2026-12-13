@@ -8,8 +8,11 @@ COPY rust-toolchain.toml Cargo.toml Cargo.lock clippy.toml ./
 COPY src ./src
 
 # CI builds this stage on every PR, from the same files the build gets.
+# The prune's tests run git (src/prune.rs).
 FROM base AS check
-RUN rustup component add clippy rustfmt \
+# hadolint ignore=DL3018
+RUN apk add --no-cache git \
+ && rustup component add clippy rustfmt \
  && cargo fmt --check \
  && cargo clippy --locked --all-targets -- -D warnings \
  && cargo test --locked
