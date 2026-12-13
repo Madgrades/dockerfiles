@@ -13,7 +13,7 @@ services:
     # The course-db release it serves (README.md, "Continuous deployment of
     # course data"). Rolling data back is reverting this pin.
     environment:
-      MADGRADES_COURSE_DB_RELEASE: db-2026-12-13-f755815
+      MADGRADES_COURSE_DB_RELEASE: db-2026-12-13-fef6921
   site:
     image: ghcr.io/madgrades/site-v2:sha-f6624f3000c4bae3fdc7544133c55b4c86fc7f20@sha256:1f55bf4f5da1996aff2fbed7fa58c37f99f7c993ffa83bb7111e9a9a3902e47c
     environment:
