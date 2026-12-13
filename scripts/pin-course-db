@@ -91,13 +91,18 @@ fi
 
 # Only this repo's own PRs by the madgrades-automator app count as pins: --head
 # matches a branch name in any fork too, and anyone can open a PR from a fork
-# branch named like a pin.
+# branch named like a pin. --author app/... matches the app's bot account only,
+# not a user who registers the same login, and filters before the --limit, so
+# a flood of other PRs can't push the pins out of the list.
+pins() {
+  gh pr list --repo Madgrades/dockerfiles --author app/madgrades-automator --limit 1000 "$@"
+}
 fields=isCrossRepository,author
-mine='.[] | select(.isCrossRepository == false and (.author.login == "madgrades-automator" or .author.login == "app/madgrades-automator"))'
+mine='.[] | select(.isCrossRepository == false and .author.login == "madgrades-automator")'
 
 # Open automatic pins for this environment, by branch name (the prefix and
 # the tag).
-open=$(gh pr list --repo Madgrades/dockerfiles --state open --json "headRefName,$fields" \
+open=$(pins --state open --json "headRefName,$fields" \
   --jq "$mine | .headRefName | select(startswith(\"$prefix\"))")
 for other in $open; do
   other_tag=${other#"$prefix"}
@@ -112,16 +117,22 @@ done
 branch=$prefix$tag
 # A person closing this pin's PR without merging it stops the pin, even
 # though the release workflow and the promote workflow keep asking for it.
-# A PR this script closed as superseded (its comment says so) doesn't.
-closed=$(gh pr list --repo Madgrades/dockerfiles --head "$branch" --state closed \
-  --json "mergedAt,comments,$fields" \
-  --jq "[$mine | select(.mergedAt == null)
-    | select(any(.comments[]; .body | startswith(\"$superseded\")) | not)] | length")
+# A PR this script closed as superseded doesn't. Its comment says so, and
+# REST's user.type tells the app's bot from anyone else who writes the same.
+closed=0
+numbers=$(pins --head "$branch" --state closed --json "number,mergedAt,$fields" \
+  --jq "$mine | select(.mergedAt == null) | .number")
+for number in $numbers; do
+  ours=$(gh api --paginate "repos/Madgrades/dockerfiles/issues/$number/comments" \
+    --jq ".[] | select(.user.type == \"Bot\" and .user.login == \"madgrades-automator[bot]\")
+      | select(.body | startswith(\"$superseded\")) | .id")
+  [[ -n $ours ]] || closed=$((closed + 1))
+done
 if ((closed > 0)); then
   echo "a person closed the PR pinning course-db $tag on $where; leaving it"
   exit 0
 fi
-url=$(gh pr list --repo Madgrades/dockerfiles --head "$branch" --state open --json "url,$fields" \
+url=$(pins --head "$branch" --state open --json "url,$fields" \
   --jq "[$mine | .url][0] // \"\"")
 if [[ -z $url ]]; then
   if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
@@ -155,7 +166,7 @@ fi
 
 # Older automatic pins for this environment would conflict with this one or
 # merge after it and go back.
-older=$(gh pr list --repo Madgrades/dockerfiles --state open --json "number,headRefName,$fields" \
+older=$(pins --state open --json "number,headRefName,$fields" \
   --jq "$mine | select(.headRefName | startswith(\"$prefix\")) | select(.headRefName != \"$branch\") | .number")
 for number in $older; do
   gh pr close "$number" --repo Madgrades/dockerfiles --delete-branch \

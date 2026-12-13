@@ -7,7 +7,8 @@ touches GitHub.
 The stand-in serves releases from $FAKE_RELEASES (tag per line; a tag not listed doesn't exist),
 reports every gate passed unless $FAKE_FAILED names the tag, fails every API call with HTTP 502 if
 $FAKE_API_ERROR is set, and logs every call to $FAKE_LOG. `pr list` serves the PRs in the JSON file
-$FAKE_PRS (none if unset), filtered by --head and --state, through the script's own --jq.
+$FAKE_PRS (none if unset), filtered by --head, --state and --author (the app's bot), through the
+script's own --jq, and `api .../issues/N/comments` serves PR N's comments the way REST does.
 """
 
 import json
@@ -34,19 +35,32 @@ FAKE_GH = textwrap.dedent(
         else echo '{"passed":true}' > "$out"; fi ;;
       "api "*)
         [[ -n ${FAKE_API_ERROR:-} ]] && { echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1; }
+        if [[ $* == *"/issues/"*"/comments"* ]]; then
+          all="$*" q=.
+          number=${all#*/issues/} number=${number%%/*}
+          while [[ $# -gt 0 ]]; do [[ $1 == --jq ]] && q=$2; shift; done
+          jq -r --argjson n "$number" "[.[] | select(.number == \$n) | .comments[]
+            | {id: 1, body, user: (if .bot then {login: \\"madgrades-automator[bot]\\", type: \\"Bot\\"}
+              else {login, type: \\"User\\"} end)}] | ($q)" "${FAKE_PRS:-/dev/null}"
+          exit
+        fi
         tag=${2##*/}
         grep -qx "$tag" "$FAKE_RELEASES" || { echo "HTTP 404" >&2; exit 1; }
         echo "${tag:3:10}T00:00:00Z" ;;
       "pr list")
-        head="" state=open q=.
+        head="" state=open q=. app=false
         while [[ $# -gt 0 ]]; do
-          case $1 in --head) head=$2 ;; --state) state=$2 ;; --jq) q=$2 ;; esac
+          case $1 in
+            --head) head=$2 ;; --state) state=$2 ;; --jq) q=$2 ;;
+            --author) [[ $2 == app/madgrades-automator ]] && app=true ;;
+          esac
           shift
         done
         prs='[]'
         [[ -n ${FAKE_PRS:-} ]] && prs=$(cat "$FAKE_PRS")
-        jq -r --arg head "$head" --arg state "$state" \
-          "[.[] | select((\$head | length) == 0 or .headRefName == \$head) | select(.state == \$state)] | ($q)" \
+        jq -r --arg head "$head" --arg state "$state" --argjson app "$app" \
+          "[.[] | select((\$head | length) == 0 or .headRefName == \$head) | select(.state == \$state)
+            | select((\$app | not) or .bot) | del(.bot)] | ($q)" \
           <<<"$prs" ;;
       "pr create") echo "https://example.invalid/pull/1" ;;
     esac
@@ -54,17 +68,20 @@ FAKE_GH = textwrap.dedent(
 )
 
 
-def pr(branch, state="open", url="https://example.invalid/pull/7", merged=False, fork=False,
-       login="madgrades-automator", comments=()):
+def pr(branch, state="open", number=7, merged=False, fork=False, login="madgrades-automator",
+       bot=True, comments=()):
+    """A PR as gh pr list gives it. `bot` says the author is the app's bot account, which is
+    what --author app/madgrades-automator matches; `comments` are (body, by the bot) pairs."""
     return {
         "headRefName": branch,
         "state": state,
-        "url": url,
-        "number": 7,
+        "url": f"https://example.invalid/pull/{number}",
+        "number": number,
         "mergedAt": "2026-12-13T00:00:00Z" if merged else None,
         "isCrossRepository": fork,
         "author": {"login": login},
-        "comments": [{"body": c} for c in comments],
+        "bot": bot,
+        "comments": [{"body": body, "login": "someone", "bot": by_bot} for body, by_bot in comments],
     }
 
 
@@ -187,28 +204,44 @@ class PinCourseDbTest(unittest.TestCase):
         superseded = pr(
             self.branch("db-2026-12-12-ccccccc"),
             state="closed",
-            comments=["Superseded by the pin of course-db db-2026-12-13-fffffff."],
+            comments=[("Superseded by the pin of course-db db-2026-12-13-fffffff.", True)],
         )
         code, out = self.pin("db-2026-12-12-ccccccc", FAKE_PRS=self.prs(superseded))
         self.assertEqual(code, 0, out)
         self.assertTrue(self.pushed("db-2026-12-12-ccccccc"))
 
+    def test_still_leaves_a_closed_pin_someone_else_called_superseded(self):
+        self.commit_pin("db-2026-12-10-aaaaaaa", "A")
+        closed = pr(
+            self.branch("db-2026-12-12-ccccccc"),
+            state="closed",
+            comments=[("Superseded by the pin of course-db db-2026-12-13-fffffff.", False)],
+        )
+        code, out = self.pin("db-2026-12-12-ccccccc", FAKE_PRS=self.prs(closed))
+        self.assertEqual(code, 0, out)
+        self.assertIn("a person closed", out)
+        self.assertFalse(self.pushed("db-2026-12-12-ccccccc"))
+
     def test_ignores_prs_from_forks_and_people(self):
-        # PRs named like the pin, from a fork or by a person: none is the pin's.
+        # PRs named like the pin, from a fork, by a person, or by a user who took the app's
+        # login: none is the pin's.
         branch = self.branch("db-2026-12-12-ccccccc")
         others = self.prs(
-            pr(branch, url="https://example.invalid/pull/66", fork=True),
-            pr(branch, url="https://example.invalid/pull/67", login="someone"),
-            pr(branch, state="closed", fork=True),
-            pr(self.branch("db-2026-12-13-fffffff"), fork=True),
+            pr(branch, number=66, fork=True),
+            pr(branch, number=67, login="someone", bot=False),
+            pr(branch, number=68, bot=False),
+            pr(branch, number=69, state="closed", fork=True),
+            pr(branch, number=70, state="closed", bot=False),
+            pr(self.branch("db-2026-12-13-fffffff"), number=71, fork=True),
+            pr(self.branch("db-2026-12-13-fffffff"), number=72, bot=False),
         )
         self.commit_pin("db-2026-12-10-aaaaaaa", "A")
         code, out = self.pin("db-2026-12-12-ccccccc", FAKE_PRS=others)
         self.assertEqual(code, 0, out)
         calls = self.log.read_text()
         self.assertIn("gh pr merge https://example.invalid/pull/1 --auto", calls)
-        self.assertNotIn("pull/66", calls)
-        self.assertNotIn("pull/67", calls)
+        for number in range(66, 73):
+            self.assertNotIn(f"pull/{number}", calls)
         self.assertNotIn("gh pr close", calls)
 
     def test_shows_a_failed_request_rather_than_a_missing_release(self):
