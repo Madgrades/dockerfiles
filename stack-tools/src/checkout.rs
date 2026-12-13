@@ -2,14 +2,15 @@
 //! container at the same path as on the host.
 
 use std::{
+    io::Write,
     os::unix::{fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 use anyhow::{Context, bail};
 
-use crate::compose;
+use crate::{compose, prune};
 
 pub struct Checkout {
     dir: PathBuf,
@@ -64,15 +65,26 @@ impl Checkout {
         command
     }
 
-    /// Fast-forwards the checkout to its upstream branch.
+    /// Fast-forwards the checkout to its upstream branch. git's messages go
+    /// to the log, not into the error, which an alert may send on; the
+    /// error only says when the disk was full (src/prune.rs).
     pub fn pull(&self) -> anyhow::Result<()> {
-        let status = self
+        let out = self
             .git()
             .args(["pull", "--ff-only", "--quiet"])
-            .status()
+            .stdin(Stdio::null())
+            .output()
             .context("could not run git pull")?;
-        if !status.success() {
-            bail!("git pull failed: {status}");
+        let mut stderr = std::io::stderr();
+        // Only the log; the failure below is reported either way.
+        let _ = stderr.write_all(&out.stdout);
+        let _ = stderr.write_all(&out.stderr);
+        if !out.status.success() {
+            bail!(
+                "git pull failed{}: {}",
+                prune::no_space_note(&out.stderr),
+                out.status
+            );
         }
         Ok(())
     }
@@ -101,6 +113,19 @@ impl Checkout {
             bail!("git show {rev}:{path} failed: {}", out.status);
         }
         String::from_utf8(out.stdout).with_context(|| format!("{path} at {rev} isn't UTF-8"))
+    }
+
+    /// The last `limit` commits that changed `path`, newest first.
+    pub fn revisions(&self, path: &str, limit: usize) -> anyhow::Result<Vec<String>> {
+        let out = self
+            .git()
+            .args(["log", "--format=%H", "-n", &limit.to_string(), "--", path])
+            .output()
+            .context("could not run git log")?;
+        if !out.status.success() {
+            bail!("git log {path} failed: {}", out.status);
+        }
+        Ok(compose::lines(&String::from_utf8_lossy(&out.stdout)))
     }
 
     /// The commit the checkout is at.

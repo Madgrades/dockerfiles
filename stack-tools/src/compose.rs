@@ -3,13 +3,14 @@
 
 use std::{
     ffi::OsStr,
+    io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
 use anyhow::{Context, bail};
 
-use crate::{env_schema::EnvFile, rollback};
+use crate::{env_schema::EnvFile, prune, rollback};
 
 /// The Compose project whose files and `.env` are in `dir`.
 pub struct Compose {
@@ -90,6 +91,34 @@ impl Compose {
         status(&mut command)
     }
 
+    /// Runs `docker compose ARGS` like [`Self::run`], its output going to
+    /// ours once it ends, and fails noting when the disk was full
+    /// (src/prune.rs), such as for a pull.
+    pub fn run_noting_space<I, S>(&self, args: I) -> anyhow::Result<()>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let mut command = self.command();
+        command.args(args).stdin(Stdio::null());
+        let out = command
+            .output()
+            .with_context(|| format!("could not run {}", describe(&command)))?;
+        let mut stderr = std::io::stderr();
+        // Only the log; the failure below is reported either way.
+        let _ = stderr.write_all(&out.stdout);
+        let _ = stderr.write_all(&out.stderr);
+        if !out.status.success() {
+            bail!(
+                "{} failed{}: {}",
+                describe(&command),
+                prune::no_space_note(&out.stderr),
+                out.status
+            );
+        }
+        Ok(())
+    }
+
     /// Runs `docker compose ARGS` and returns what it printed.
     pub fn output<I, S>(&self, args: I) -> anyhow::Result<String>
     where
@@ -99,6 +128,19 @@ impl Compose {
         let mut command = self.command();
         command.args(args);
         output(&mut command)
+    }
+
+    /// Every image the checkout's files name in any profile, with and
+    /// without a rollback override.
+    pub fn all_images(&self) -> anyhow::Result<Vec<String>> {
+        const ARGS: [&str; 4] = ["--profile", "*", "config", "--images"];
+        let mut images = lines(&self.output(ARGS)?);
+        let mut command = self.pinned_command();
+        command.args(ARGS);
+        images.extend(lines(&output(&mut command)?));
+        images.sort();
+        images.dedup();
+        Ok(images)
     }
 
     /// The services the profiles in `COMPOSE_PROFILES` enable.
