@@ -24,6 +24,7 @@ repo=Madgrades/madgrades-course-db
 file=compose.$env.yml
 prefix=auto-pin-course-db-$env-
 pattern='^( *MADGRADES_COURSE_DB_RELEASE: )db-[^ ]*$'
+superseded="Superseded by the pin of"
 where=$([[ $env == beta ]] && echo "the beta" || echo "$env")
 
 [[ $env == beta || $env == production ]] || { echo "not an environment: $env" >&2; exit 1; }
@@ -72,6 +73,7 @@ errors=$(mktemp)
 trap 'rm -f "$report" "$errors"' EXIT
 created() {
   if ! releases api "repos/$repo/releases/tags/$1" --jq .created_at 2>"$errors"; then
+    # gh prints "... (HTTP 404)" for a missing release.
     if grep -q 'HTTP 404' "$errors"; then
       echo "course-db has no release $1${2:+; $2}" >&2
     else
@@ -87,10 +89,16 @@ if [[ $pinned_at > $tag_at ]]; then
   exit 0
 fi
 
+# Only this repo's own PRs by the madgrades-automator app count as pins: --head
+# matches a branch name in any fork too, and anyone can open a PR from a fork
+# branch named like a pin.
+fields=isCrossRepository,author
+mine='.[] | select(.isCrossRepository == false and (.author.login == "madgrades-automator" or .author.login == "app/madgrades-automator"))'
+
 # Open automatic pins for this environment, by branch name (the prefix and
 # the tag).
-open=$(gh pr list --repo Madgrades/dockerfiles --state open --json headRefName \
-  --jq ".[].headRefName | select(startswith(\"$prefix\"))")
+open=$(gh pr list --repo Madgrades/dockerfiles --state open --json "headRefName,$fields" \
+  --jq "$mine | .headRefName | select(startswith(\"$prefix\"))")
 for other in $open; do
   other_tag=${other#"$prefix"}
   [[ $other_tag == "$tag" ]] && continue
@@ -104,13 +112,17 @@ done
 branch=$prefix$tag
 # A person closing this pin's PR without merging it stops the pin, even
 # though the release workflow and the promote workflow keep asking for it.
-closed=$(gh pr list --repo Madgrades/dockerfiles --head "$branch" --state closed --json mergedAt \
-  --jq '[.[] | select(.mergedAt == null)] | length')
+# A PR this script closed as superseded (its comment says so) doesn't.
+closed=$(gh pr list --repo Madgrades/dockerfiles --head "$branch" --state closed \
+  --json "mergedAt,comments,$fields" \
+  --jq "[$mine | select(.mergedAt == null)
+    | select(any(.comments[]; .body | startswith(\"$superseded\")) | not)] | length")
 if ((closed > 0)); then
   echo "a person closed the PR pinning course-db $tag on $where; leaving it"
   exit 0
 fi
-url=$(gh pr list --repo Madgrades/dockerfiles --head "$branch" --state open --json url --jq '.[0].url // ""')
+url=$(gh pr list --repo Madgrades/dockerfiles --head "$branch" --state open --json "url,$fields" \
+  --jq "[$mine | .url][0] // \"\"")
 if [[ -z $url ]]; then
   if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
     # A branch with no open PR, left by a run that failed after pushing:
@@ -143,11 +155,11 @@ fi
 
 # Older automatic pins for this environment would conflict with this one or
 # merge after it and go back.
-older=$(gh pr list --repo Madgrades/dockerfiles --state open --json number,headRefName \
-  --jq ".[] | select(.headRefName | startswith(\"$prefix\")) | select(.headRefName != \"$branch\") | .number")
+older=$(gh pr list --repo Madgrades/dockerfiles --state open --json "number,headRefName,$fields" \
+  --jq "$mine | select(.headRefName | startswith(\"$prefix\")) | select(.headRefName != \"$branch\") | .number")
 for number in $older; do
   gh pr close "$number" --repo Madgrades/dockerfiles --delete-branch \
-    --comment "Superseded by the pin of course-db $tag."
+    --comment "$superseded course-db $tag."
 done
 
 if [[ -z $url ]]; then

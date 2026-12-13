@@ -5,11 +5,12 @@ touches GitHub.
     scripts/pin-course-db_test.py
 
 The stand-in serves releases from $FAKE_RELEASES (tag per line; a tag not listed doesn't exist),
-reports every gate passed unless $FAKE_FAILED names the tag, logs every call to $FAKE_LOG, and
-answers what the script's --jq would give: for the pin's own branch, $FAKE_CLOSED closed unmerged
-PRs (0 by default) and $FAKE_OPEN_URL as its open PR (none by default); no other open PRs.
+reports every gate passed unless $FAKE_FAILED names the tag, fails every API call with HTTP 502 if
+$FAKE_API_ERROR is set, and logs every call to $FAKE_LOG. `pr list` serves the PRs in the JSON file
+$FAKE_PRS (none if unset), filtered by --head and --state, through the script's own --jq.
 """
 
+import json
 import os
 import subprocess
 import tempfile
@@ -32,18 +33,39 @@ FAKE_GH = textwrap.dedent(
         if [[ $tag == "${FAKE_FAILED:-}" ]]; then echo '{"passed":false}' > "$out"
         else echo '{"passed":true}' > "$out"; fi ;;
       "api "*)
+        [[ -n ${FAKE_API_ERROR:-} ]] && { echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1; }
         tag=${2##*/}
         grep -qx "$tag" "$FAKE_RELEASES" || { echo "HTTP 404" >&2; exit 1; }
         echo "${tag:3:10}T00:00:00Z" ;;
       "pr list")
-        if [[ " $* " == *" --head "* ]]; then
-          if [[ " $* " == *" --state closed "* ]]; then echo "${FAKE_CLOSED:-0}"
-          else echo "${FAKE_OPEN_URL:-}"; fi
-        fi ;;
+        head="" state=open q=.
+        while [[ $# -gt 0 ]]; do
+          case $1 in --head) head=$2 ;; --state) state=$2 ;; --jq) q=$2 ;; esac
+          shift
+        done
+        prs='[]'
+        [[ -n ${FAKE_PRS:-} ]] && prs=$(cat "$FAKE_PRS")
+        jq -r --arg head "$head" --arg state "$state" \
+          "[.[] | select((\$head | length) == 0 or .headRefName == \$head) | select(.state == \$state)] | ($q)" \
+          <<<"$prs" ;;
       "pr create") echo "https://example.invalid/pull/1" ;;
     esac
     """
 )
+
+
+def pr(branch, state="open", url="https://example.invalid/pull/7", merged=False, fork=False,
+       login="madgrades-automator", comments=()):
+    return {
+        "headRefName": branch,
+        "state": state,
+        "url": url,
+        "number": 7,
+        "mergedAt": "2026-12-13T00:00:00Z" if merged else None,
+        "isCrossRepository": fork,
+        "author": {"login": login},
+        "comments": [{"body": c} for c in comments],
+    }
 
 
 def compose(tag):
@@ -112,6 +134,11 @@ class PinCourseDbTest(unittest.TestCase):
             self.git("branch", "-q", "-D", "side")
         self.git("push", "-q", "origin", "main")
 
+    def prs(self, *prs):
+        path = self.tmp / "prs.json"
+        path.write_text(json.dumps(list(prs)))
+        return str(path)
+
     def pin(self, tag, **env):
         run = subprocess.run(
             [str(SCRIPT), tag, "beta"],
@@ -149,9 +176,47 @@ class PinCourseDbTest(unittest.TestCase):
 
     def test_leaves_a_pin_a_person_closed(self):
         self.commit_pin("db-2026-12-10-aaaaaaa", "A")
-        code, out = self.pin("db-2026-12-12-ccccccc", FAKE_CLOSED="1")
+        closed = pr(self.branch("db-2026-12-12-ccccccc"), state="closed")
+        code, out = self.pin("db-2026-12-12-ccccccc", FAKE_PRS=self.prs(closed))
         self.assertEqual(code, 0, out)
         self.assertIn("a person closed the PR", out)
+        self.assertFalse(self.pushed("db-2026-12-12-ccccccc"))
+
+    def test_pins_again_after_its_own_superseded_pr(self):
+        self.commit_pin("db-2026-12-10-aaaaaaa", "A")
+        superseded = pr(
+            self.branch("db-2026-12-12-ccccccc"),
+            state="closed",
+            comments=["Superseded by the pin of course-db db-2026-12-13-fffffff."],
+        )
+        code, out = self.pin("db-2026-12-12-ccccccc", FAKE_PRS=self.prs(superseded))
+        self.assertEqual(code, 0, out)
+        self.assertTrue(self.pushed("db-2026-12-12-ccccccc"))
+
+    def test_ignores_prs_from_forks_and_people(self):
+        # PRs named like the pin, from a fork or by a person: none is the pin's.
+        branch = self.branch("db-2026-12-12-ccccccc")
+        others = self.prs(
+            pr(branch, url="https://example.invalid/pull/66", fork=True),
+            pr(branch, url="https://example.invalid/pull/67", login="someone"),
+            pr(branch, state="closed", fork=True),
+            pr(self.branch("db-2026-12-13-fffffff"), fork=True),
+        )
+        self.commit_pin("db-2026-12-10-aaaaaaa", "A")
+        code, out = self.pin("db-2026-12-12-ccccccc", FAKE_PRS=others)
+        self.assertEqual(code, 0, out)
+        calls = self.log.read_text()
+        self.assertIn("gh pr merge https://example.invalid/pull/1 --auto", calls)
+        self.assertNotIn("pull/66", calls)
+        self.assertNotIn("pull/67", calls)
+        self.assertNotIn("gh pr close", calls)
+
+    def test_shows_a_failed_request_rather_than_a_missing_release(self):
+        self.commit_pin("db-2026-12-10-aaaaaaa", "A")
+        code, out = self.pin("db-2026-12-12-ccccccc", FAKE_API_ERROR="1")
+        self.assertNotEqual(code, 0)
+        self.assertIn("HTTP 502", out)
+        self.assertNotIn("has no release", out)
         self.assertFalse(self.pushed("db-2026-12-12-ccccccc"))
 
     def test_turns_auto_merge_on_again_for_an_open_pin(self):
@@ -159,7 +224,9 @@ class PinCourseDbTest(unittest.TestCase):
         self.assertEqual(self.pin("db-2026-12-12-ccccccc")[0], 0)
         self.log.write_text("")
         self.git("switch", "-q", "--detach", "origin/main")
-        code, out = self.pin("db-2026-12-12-ccccccc", FAKE_OPEN_URL="https://example.invalid/pull/7")
+        code, out = self.pin(
+            "db-2026-12-12-ccccccc", FAKE_PRS=self.prs(pr(self.branch("db-2026-12-12-ccccccc")))
+        )
         self.assertEqual(code, 0, out)
         calls = self.log.read_text()
         self.assertNotIn("gh pr create", calls)
