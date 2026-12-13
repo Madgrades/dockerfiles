@@ -21,5 +21,8 @@ services:
   # Requires the feature variables in .env and checks the site after each
   # deploy (env-schema.txt, stack-tools/src/smoke.rs).
   deployer:
+    # The deployer's stack-tools, ahead of compose.yml's while beta tries
+    # it; promoting it is moving this pin to compose.yml and dropping this.
+    image: ghcr.io/madgrades/stack-tools:sha-a9d76638f55d8f3a000c35bde015401a02cb9cb6@sha256:fc245660d8f7d32ffe2752539d125990a43f113b9731309f3355d9de9a513873
     environment:
       MADGRADES_ENV: beta
