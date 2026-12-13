@@ -7,7 +7,7 @@ services:
     image: ghcr.io/madgrades/api-v2:sha-0fd5de55e4e17c9b58a37ef975f7f4fb713c1734@sha256:f18724ce15636ea056a180c8c1d336e93dca1da923059b2ee77a643f8911dc53
   # Runs only once production's COMPOSE_PROFILES has site.
   site:
-    image: ghcr.io/madgrades/site-v2:sha-4d11bc0a6b4029963590657334574fe318d6d4ea@sha256:a8c028bfc89ce46dd05faad86962a361aa63e6914b6ae45b87c303f25d45c0df
+    image: ghcr.io/madgrades/site-v2:sha-0586fe21c1e2954b5e220fa86641e9aecbc30ae9@sha256:e6e1afec77db1c3428307e95ea0a6f0ab7e38f409d468bb1327f0a62029dad8d
     environment:
       MADGRADES_ENV: production
   # The v2 rollout on madgrades.com: the share of visitors who get the new
