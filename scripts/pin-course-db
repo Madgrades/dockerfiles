@@ -11,7 +11,11 @@
 # It pins only a release whose gate report says it passed, and only one newer
 # than the pinned release and than every open automatic pin for that
 # environment, so a run that finishes late never goes back; it closes the
-# older automatic pins it supersedes. Rolling back is reverting a pin by hand.
+# older automatic pins it supersedes. "Newer" is by the release's created_at,
+# which GitHub takes from its commit. It never pins a release this
+# environment's pin has already moved away from, so rolling back is reverting
+# a pin by hand and stays rolled back. RELEASES_TOKEN, if set, reads course-db's
+# releases instead of GH_TOKEN.
 set -euo pipefail
 
 tag=$1 env=$2
@@ -19,74 +23,105 @@ repo=Madgrades/madgrades-course-db
 file=compose.$env.yml
 prefix=auto-pin-course-db-$env-
 pattern='^( *MADGRADES_COURSE_DB_RELEASE: )db-[^ ]*$'
+where=$([[ $env == beta ]] && echo "the beta" || echo "$env")
 
 [[ $env == beta || $env == production ]] || { echo "not an environment: $env" >&2; exit 1; }
 [[ $tag =~ ^db-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9a-f]{7}$ ]] || { echo "not a release tag: $tag" >&2; exit 1; }
-[[ $(grep -cE "$pattern" "$file") == 1 ]] || { echo "$file has no single course-db pin" >&2; exit 1; }
 
+# main as it is now, with its history: the caller's checkout may be minutes
+# old, and the rollback check below reads every pin main has had.
+if [[ $(git rev-parse --is-shallow-repository) == true ]]; then
+  git fetch -q --unshallow origin main
+else
+  git fetch -q origin main
+fi
+git switch -q --detach origin/main
+
+[[ $(grep -cE "$pattern" "$file") == 1 ]] || { echo "$file has no single course-db pin" >&2; exit 1; }
 pinned=$(grep -E "$pattern" "$file" | sed -E 's/^ *MADGRADES_COURSE_DB_RELEASE: //')
 if [[ $pinned == "$tag" ]]; then
-  echo "course-db $tag is already pinned on $env"
+  echo "course-db $tag is already pinned on $where"
   exit 0
 fi
+
+# A tag main's pin gained and then lost was rolled back, or superseded and
+# rolled back to: leave it.
+changes=$(git log --first-parent --diff-merges=first-parent --format=%H \
+  -S"MADGRADES_COURSE_DB_RELEASE: $tag" origin/main -- "$file")
+if (($(grep -c . <<<"$changes") >= 2)); then
+  echo "$where was pinned to course-db $tag before and moved away from it; leaving it"
+  exit 0
+fi
+
+releases() { GH_TOKEN=${RELEASES_TOKEN:-$GH_TOKEN} gh "$@"; }
 
 # Only a release the gates passed: the verifier's JSON report, attached to
 # every gated release, says so.
 report=$(mktemp)
 trap 'rm -f "$report"' EXIT
-gh release download "$tag" --repo "$repo" --pattern verify-report.json --output "$report" --clobber \
-  || { echo "$tag has no verify-report.json: it wasn't gated" >&2; exit 1; }
-[[ $(jq -r .passed "$report") == true ]] || { echo "$tag's gates didn't pass" >&2; exit 1; }
+releases release download "$tag" --repo "$repo" --pattern verify-report.json --output "$report" --clobber \
+  || { echo "couldn't download $tag's verify-report.json; only a gated release has one" >&2; exit 1; }
+jq -e '.passed == true' "$report" >/dev/null || { echo "$tag's gates didn't pass" >&2; exit 1; }
 
-created() { gh api "repos/$repo/releases/tags/$1" --jq .created_at; }
+# Each assigned on its own line, so a failed request stops the script rather
+# than comparing as an empty date.
+created() { releases api "repos/$repo/releases/tags/$1" --jq .created_at; }
 tag_at=$(created "$tag")
-if [[ $(created "$pinned") > $tag_at ]]; then
-  echo "course-db $tag is older than the pinned $pinned on $env; leaving the pin"
+pinned_at=$(created "$pinned")
+if [[ $pinned_at > $tag_at ]]; then
+  echo "course-db $tag is older than the pinned $pinned on $where; leaving the pin"
   exit 0
 fi
 
 # Open automatic pins for this environment, by branch name (the prefix and
 # the tag).
-for other in $(gh pr list --repo Madgrades/dockerfiles --state open --json headRefName \
-    --jq ".[].headRefName | select(startswith(\"$prefix\"))"); do
+open=$(gh pr list --repo Madgrades/dockerfiles --state open --json headRefName \
+  --jq ".[].headRefName | select(startswith(\"$prefix\"))")
+for other in $open; do
   other_tag=${other#"$prefix"}
   [[ $other_tag == "$tag" ]] && continue
-  if [[ $(created "$other_tag") > $tag_at ]]; then
+  other_at=$(created "$other_tag")
+  if [[ $other_at > $tag_at ]]; then
     echo "the open pin $other is newer than $tag; leaving it"
     exit 0
   fi
 done
 
 branch=$prefix$tag
-if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
-  echo "$branch is already pushed"
-else
+url=$(gh pr list --repo Madgrades/dockerfiles --head "$branch" --state open --json url --jq '.[0].url // ""')
+if [[ -z $url ]]; then
+  # A branch with no open PR was closed by a person, or left by a run that
+  # failed: leave it for a person rather than reopen it.
+  if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+    echo "$branch exists with no open PR; delete it to pin $tag on $where again" >&2
+    exit 1
+  fi
   sed -i -E "s|$pattern|\\1$tag|" "$file"
-  git switch -c "$branch"
+  git switch -q -c "$branch"
   git -c user.name='madgrades-automator[bot]' \
     -c user.email='245972076+madgrades-automator[bot]@users.noreply.github.com' \
-    commit -q -m "Pin course-db $tag on the $env" -m "Serves the course data release $repo@$tag on the $env, from $pinned.
-It passed course-db's release gates (vet_db_pr.py and madgrades-verifier)$(
-  [[ $env == production ]] && echo ", and the beta has served it with a canary check passing")." -- "$file"
+    commit -q -m "Pin course-db $tag on $where" -m "Serves the course data release $repo@$tag
+on $where, from $pinned. It passed course-db's release gates
+(vet_db_pr.py and madgrades-verifier)$(
+  [[ $env == production ]] && printf ',\nand the beta served it with a canary check passing')." -- "$file"
   git push -q origin "$branch"
 fi
 
 # Older automatic pins for this environment would conflict with this one or
 # merge after it and go back.
-gh pr list --repo Madgrades/dockerfiles --state open --json number,headRefName \
-  --jq ".[] | select(.headRefName | startswith(\"$prefix\")) | select(.headRefName != \"$branch\") | .number" \
-  | while read -r number; do
-      gh pr close "$number" --repo Madgrades/dockerfiles --delete-branch \
-        --comment "Superseded by the pin of course-db $tag."
-    done
+older=$(gh pr list --repo Madgrades/dockerfiles --state open --json number,headRefName \
+  --jq ".[] | select(.headRefName | startswith(\"$prefix\")) | select(.headRefName != \"$branch\") | .number")
+for number in $older; do
+  gh pr close "$number" --repo Madgrades/dockerfiles --delete-branch \
+    --comment "Superseded by the pin of course-db $tag."
+done
 
-url=$(gh pr list --repo Madgrades/dockerfiles --head "$branch" --state open --json url --jq '.[0].url')
 if [[ -z $url ]]; then
   url=$(gh pr create --repo Madgrades/dockerfiles --base main --head "$branch" \
-    --title "Pin course-db $tag on the $env" \
-    --body "Serves [$repo@$tag](https://github.com/$repo/releases/tag/$tag) on the $env, from $pinned. Its gate reports (vet scorecard and verifier report) are attached to the release.
+    --title "Pin course-db $tag on $where" \
+    --body "Serves [$repo@$tag](https://github.com/$repo/releases/tag/$tag) on $where, from $pinned. Its gate reports (vet scorecard and verifier report) are attached to the release.
 
-Opened by course-db's $([[ $env == beta ]] && echo release || echo promote) workflow; merges itself once this repo's checks pass. Rolling back is reverting this PR.")
+Opened by course-db's $([[ $env == beta ]] && echo release || echo promote) workflow; merges itself once this repo's checks pass. Rolling back is reverting this PR; the pin then stays rolled back.")
 fi
 gh pr merge "$url" --auto --squash --delete-branch
-echo "Pinned course-db $tag on $env: $url"
+echo "Pinned course-db $tag on $where: $url"

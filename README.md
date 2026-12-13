@@ -151,7 +151,9 @@ minutes), the pin PR (about 1), then the deployer's next pull (up to
 api-v2 serves the course-db release that `MADGRADES_COURSE_DB_RELEASE`
 names in `compose.<environment>.yml`. With it unset, api-v2 follows
 course-db's latest release, as before the pins; course-db marks a release
-the latest once production pins it.
+the latest once production pins it. The pin takes effect only with an
+api-v2 image built from Madgrades/api.madgrades.com#315 or later; older
+images ignore it.
 
 1. Each course-db release runs its gates before it is published: the
    database checks (`scripts/vet_db_pr.py` against the previous release)
@@ -170,15 +172,19 @@ the latest once production pins it.
    build and the split tests, so it merges itself in about a minute. The
    deployer rolls api-v2, and the site with it; the new api-v2 reports
    healthy only once it has downloaded and opened the pinned release, so
-   the old one serves until then.
+   the old one serves until then. A download slower than
+   `MADGRADES_ROLLOUT_TIMEOUT` fails the rollout, which is tried again at
+   the next interval, with the old api-v2 still serving.
 4. Every hour, course-db's promote workflow looks at the beta's pin. Once it
    has been on `main` for an hour, it runs the verifier's canaries against
    the beta itself, with that release. If they pass, it runs
    `scripts/pin-course-db <tag> production`.
 
-Rolling data back is reverting the pin's PR (or editing the pin by hand):
-api-v2 keeps the release it served before on disk, so it switches back
-without a download.
+Rolling data back is reverting the pin's PR (or editing the pin by hand).
+api-v2 keeps the newest release besides the one it serves on disk, so
+going back one pin needs no download. The script never pins a release an
+environment has moved away from, so the promote workflow leaves a rolled
+back production alone even while the beta still pins the release.
 
 From a course-db merge to the beta: the release build and its gates (about
 15 to 20 minutes), the pin PR (about 1), then the deployer's next pull and
