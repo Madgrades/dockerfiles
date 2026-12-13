@@ -11,8 +11,9 @@ use crate::{
     alert,
     checkout::Checkout,
     compose::{self, Compose},
+    disk,
     env_schema::{self, Environment, Scope},
-    rollback,
+    prune, rollback,
     rollout::{self, Outcome},
     smoke, watch,
 };
@@ -98,43 +99,119 @@ pub fn once(compose: &Compose, checkout: &Checkout, settings: &Settings) -> anyh
     let head = checkout.head()?;
     eprintln!("Deploying {head}");
     let result = deploy(compose, checkout, settings, &head);
-    if let Err(error) = &result {
-        alert::send(
+    match &result {
+        Ok(()) => remove_unused_images(compose, checkout, settings),
+        Err(error) => alert::send(
             settings.alert_url.as_deref(),
             &format!("deploying {head}: {error:#}"),
-        );
+        ),
     }
     result
+}
+
+/// Failures of one step in a row that alert, such as git pull failing every
+/// interval: one can be a blip, three at the default interval are minutes of
+/// nothing deploying.
+const FAILURES_TO_ALERT: u32 = 3;
+
+/// Failures of one step in a row.
+#[derive(Debug, Default)]
+struct Streak {
+    failures: u32,
+}
+
+impl Streak {
+    /// Counts a failure; true once per streak, when it reaches
+    /// [`FAILURES_TO_ALERT`].
+    fn failed(&mut self) -> bool {
+        self.failures = self.failures.saturating_add(1);
+        self.failures == FAILURES_TO_ALERT
+    }
+
+    /// Ends the streak; the number of failures it had when it was alerted,
+    /// so the owner hears it recovered.
+    fn succeeded(&mut self) -> Option<u32> {
+        let failures = std::mem::take(&mut self.failures);
+        (failures >= FAILURES_TO_ALERT).then_some(failures)
+    }
 }
 
 /// Pulls the checkout every interval and deploys each commit it has not yet
 /// deployed. A failed deploy is tried again at the next interval, and the
 /// commit running when the deployer starts is deployed too, so restarting the
-/// deployer deploys again.
+/// deployer deploys again. After each deploy it removes unused images
+/// (src/prune.rs). It alerts when a pull or a deploy fails
+/// [`FAILURES_TO_ALERT`] times in a row, and when the disk is nearly full.
 pub fn forever(compose: &Compose, checkout: &Checkout, settings: &Settings) -> anyhow::Result<()> {
     checkout.check_mounted()?;
+    let alert_url = settings.alert_url.as_deref();
     let mut deployed: Option<String> = None;
     // A failure is retried every interval; it is alerted once, and again
-    // only when it changes.
+    // only when it changes or keeps failing.
     let mut alerted: Option<String> = None;
+    let mut pulls = Streak::default();
+    let mut deploys = Streak::default();
+    let mut low_disk = false;
     loop {
-        if let Err(error) = checkout.pull() {
-            eprintln!("error: {error:#}");
+        let pulled = prune::with_room(compose, checkout, settings.environment, "git pull", || {
+            checkout.pull()
+        });
+        match pulled {
+            Ok(()) => {
+                if let Some(failures) = pulls.succeeded() {
+                    alert::send_titled(
+                        alert_url,
+                        alert::RECOVERED,
+                        &format!("git pull works again after failing {failures} times in a row"),
+                    );
+                }
+            }
+            Err(error) => {
+                eprintln!("error: {error:#}");
+                if pulls.failed() {
+                    alert::send_titled(
+                        alert_url,
+                        alert::STUCK,
+                        &format!(
+                            "git pull failed {FAILURES_TO_ALERT} times in a row, so nothing new \
+                             deploys; the deployer keeps trying every interval. Last: {error:#}"
+                        ),
+                    );
+                }
+            }
         }
+        low_disk = check_disk(compose, alert_url, low_disk);
         match checkout.head() {
             Ok(head) if deployed.as_ref() != Some(&head) => {
                 eprintln!("Deploying {head}");
                 match deploy(compose, checkout, settings, &head) {
                     Ok(()) => {
                         eprintln!("Deployed {head}");
+                        if let Some(failures) = deploys.succeeded() {
+                            alert::send_titled(
+                                alert_url,
+                                alert::RECOVERED,
+                                &format!("Deployed {head} after {failures} failed tries in a row"),
+                            );
+                        }
                         deployed = Some(head);
                         alerted = None;
+                        remove_unused_images(compose, checkout, settings);
                     }
                     Err(error) => {
                         let message = format!("deploying {head}: {error:#}");
                         eprintln!("error: {message}");
-                        if alerted.as_ref() != Some(&message) {
-                            alert::send(settings.alert_url.as_deref(), &message);
+                        if deploys.failed() {
+                            alert::send(
+                                alert_url,
+                                &format!(
+                                    "failed {FAILURES_TO_ALERT} times in a row, still trying every \
+                                     interval: {message}"
+                                ),
+                            );
+                            alerted = Some(message);
+                        } else if alerted.as_ref() != Some(&message) {
+                            alert::send(alert_url, &message);
                             alerted = Some(message);
                         }
                     }
@@ -144,6 +221,44 @@ pub fn forever(compose: &Compose, checkout: &Checkout, settings: &Settings) -> a
             Err(error) => eprintln!("error: {error:#}"),
         }
         sleep(settings.interval);
+    }
+}
+
+/// Alerts once when the disk's free share drops under [`disk::MIN_FREE`],
+/// and again only after it has recovered; returns whether it is low.
+fn check_disk(compose: &Compose, alert_url: Option<&str>, was_low: bool) -> bool {
+    let space = match disk::space(compose.dir()) {
+        Ok(space) => space,
+        Err(error) => {
+            eprintln!("warning: could not check the free disk space: {error:#}");
+            return was_low;
+        }
+    };
+    let free = space.free();
+    if free < disk::MIN_FREE {
+        if !was_low {
+            let message = format!(
+                "The disk is down to {}, under the {:.0}% the deployer alerts at. Deploys \
+                 fail once it fills. Old images are removed after each deploy, so something \
+                 else may be filling it.",
+                space.describe(),
+                disk::MIN_FREE * 100.0
+            );
+            eprintln!("warning: {message}");
+            alert::send_titled(alert_url, alert::LOW_DISK, &message);
+        }
+        true
+    } else {
+        was_low && free < disk::RECOVERED_FREE
+    }
+}
+
+/// Removes the images nothing uses after a deploy, keeping the previous
+/// pins for a rollback (src/prune.rs). A failure only logs: the deploy is
+/// done, and the next one tries again.
+fn remove_unused_images(compose: &Compose, checkout: &Checkout, settings: &Settings) {
+    if let Err(error) = prune::prune(compose, checkout, settings.environment, false) {
+        eprintln!("warning: could not remove unused images: {error:#}");
     }
 }
 
@@ -168,20 +283,7 @@ fn deploy(
     )?;
     let plan = plan(&compose.services()?);
 
-    // Pull first, so a missing image fails the deploy before anything
-    // changes.
-    compose.run(["pull", "--quiet"])?;
-    if plan.v1 {
-        compose.run([
-            "--profile",
-            JOBS_PROFILE,
-            "pull",
-            "--quiet",
-            FETCH_SEED_DATA,
-            MIGRATE,
-            SEED,
-        ])?;
-    }
+    pull_images(compose, checkout, settings, plan.v1)?;
 
     if !plan.databases.is_empty() {
         let mut args = vec!["up", "-d", "--no-deps", "--wait"];
@@ -269,6 +371,38 @@ fn deploy(
     smoke
 }
 
+/// Pulls the pinned images first, so a missing one fails the deploy before
+/// anything changes. A full disk gets one prune and another try.
+fn pull_images(
+    compose: &Compose,
+    checkout: &Checkout,
+    settings: &Settings,
+    v1: bool,
+) -> anyhow::Result<()> {
+    let pull = |args: &[&str]| {
+        prune::with_room(
+            compose,
+            checkout,
+            settings.environment,
+            "Pulling images",
+            || compose.run_noting_space(args),
+        )
+    };
+    pull(&["pull", "--quiet"])?;
+    if v1 {
+        pull(&[
+            "--profile",
+            JOBS_PROFILE,
+            "pull",
+            "--quiet",
+            FETCH_SEED_DATA,
+            MIGRATE,
+            SEED,
+        ])?;
+    }
+    Ok(())
+}
+
 /// Whether main pins another site image for this environment than the
 /// checkout does, after a fetch. A failure to tell is a no, so the watch
 /// goes on.
@@ -290,9 +424,7 @@ fn newer_site_pin(checkout: &Checkout, environment: Environment) -> bool {
 
 /// The site-v2 image a pins file names.
 fn site_image(pins: &str) -> Option<&str> {
-    pins.lines()
-        .filter_map(|line| line.trim().strip_prefix("image: "))
-        .find(|image| image.starts_with("ghcr.io/madgrades/site-v2:"))
+    prune::pinned(pins, "ghcr.io/madgrades/site-v2")
 }
 
 /// Whether `upstream` pins another site image than `here`. Other changes,
@@ -431,6 +563,18 @@ mod tests {
         let site = PINS.replace("sha-bbb@sha256:222", "sha-ddd@sha256:444");
         assert!(site_pin_moved(PINS, &site));
         assert!(!site_pin_moved(PINS, "services: {}"));
+    }
+
+    #[test]
+    fn a_streak_alerts_once_at_the_limit_and_then_its_recovery() {
+        let mut streak = Streak::default();
+        assert!(!streak.failed());
+        assert!(!streak.failed());
+        assert_eq!(streak.succeeded(), None);
+        let alerts: Vec<bool> = (0..5).map(|_| streak.failed()).collect();
+        assert_eq!(alerts, [false, false, true, false, false]);
+        assert_eq!(streak.succeeded(), Some(5));
+        assert_eq!(streak.succeeded(), None);
     }
 
     #[test]

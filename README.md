@@ -88,7 +88,7 @@ The files:
 | `SNOWFALL_DEFAULT_ON` | `true` starts the site's winter snow on for visitors who haven't chosen; off by default. |
 | `SECRET_KEY_BASE`, `GITHUB_KEY`, `GITHUB_SECRET`, `MYSQL_*` | v1's secrets. |
 | `MADGRADES_DEPLOY_INTERVAL`, `MADGRADES_ROLLOUT_TIMEOUT` | How often the deployer pulls (60 s by default, so a merged pin is live within about a minute), and how long a new container gets to turn healthy. |
-| `MADGRADES_ALERT_URL` | Optional: where the deployer POSTs a message when a deploy fails, such as an ntfy.sh topic. |
+| `MADGRADES_ALERT_URL` | Optional: where the deployer POSTs a message when a deploy fails, when `git pull` or a deploy fails three times in a row (and again once it works), and when the disk drops under 15% free, such as an ntfy.sh topic. |
 | `*_CPUS`, `*_MEM_LIMIT` | Each service's CPU and memory caps. |
 
 ## Deploying
@@ -220,7 +220,31 @@ On a new commit the deployer:
    site's `/readyz` and home page and fails, alerting, on anything missing
    or degraded, such as the uptime badge reading Unknown; it tries again
    at the next interval;
-8. replaces itself last, through a one-off container of its own service.
+8. replaces itself last, through a one-off container of its own service;
+9. once the deploy has passed (after a watch that rolled the site back
+   too, when the rolled-back site passes the check), removes the stack's
+   images that no container uses (below).
+
+**Old images.** Every pin leaves the image it replaced, 300 to 400 MB for
+site-v2 and api-v2, so after each successful deploy the deployer removes
+the images of the stack's own `ghcr.io/madgrades/` repositories that no
+container, running or stopped, was made from (`stack-tools/src/prune.rs`).
+Public images such as `caddy` or `mariadb` are left alone, since another
+project on the host may share them. It keeps every image
+the checkout's files name in any profile (with a rollback override too),
+and, for site-v2 and api-v2, the image the environment's pins file named
+before the current one, so reverting a pin, or the deploy check's re-pin,
+starts without a download. It only runs `docker image rm`, never with
+`--force`, and never touches volumes, containers, networks or the build
+cache. When `git pull` or an image pull fails with a full disk (ENOSPC),
+it removes them at once and tries again, once.
+
+**Alerts.** Besides a failed deploy, the deployer alerts
+`MADGRADES_ALERT_URL` when `git pull` or a deploy fails three times in a
+row (it keeps trying every interval, and says when it works again), and
+when the disk the checkout is on drops under 15% free, checked every
+interval. It keeps no state, so a restart, such as for a new stack-tools
+pin, starts the counts again and alerts again for a disk still under 15%.
 
 A rollout starts a second container beside the old one, waits until Docker
 reports it healthy (the image's `HEALTHCHECK`), then stops the old one,
@@ -250,6 +274,8 @@ state: an unchanged service is left alone.
   `MADGRADES_FLAGS_OFF=name1,name2` (or `*`) in `.env`, then
   `docker compose exec deployer madgrades-stack rollout --force site`.
 - Reseed v1: `docker compose exec deployer madgrades-stack reseed`.
+- Remove old images now, as each deploy does (add `--dry-run` to only list
+  them): `docker compose exec deployer madgrades-stack prune-images`.
 - The v2 rollout's numbers per variant (errors, 404s, upstream time,
   requests per visitor, opt-outs, sample ratio), from Caddy's split access
   log, which stays on the host: `docker compose exec -T caddy sh -c 'cat

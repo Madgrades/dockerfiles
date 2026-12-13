@@ -9,7 +9,9 @@ mod alert;
 mod checkout;
 mod compose;
 mod deploy;
+mod disk;
 mod env_schema;
+mod prune;
 mod rollback;
 mod rollout;
 mod routes;
@@ -38,8 +40,9 @@ struct Cli {
 enum Command {
     /// Pull the checkout every interval and deploy each new commit: run v1's
     /// migrations and reseed when its data changed, roll the services that
-    /// can be rolled, recreate the rest. The current directory is the
-    /// checkout, mounted at the same path as on the host.
+    /// can be rolled, recreate the rest, then remove unused images. The
+    /// current directory is the checkout, mounted at the same path as on the
+    /// host.
     Deploy {
         /// Seconds between pulls.
         #[arg(long, env = "MADGRADES_DEPLOY_INTERVAL", default_value_t = 60)]
@@ -55,7 +58,8 @@ enum Command {
         /// smoke check after each deploy.
         #[arg(long, value_enum, env = "MADGRADES_ENV", default_value = "dev")]
         environment: Environment,
-        /// Where to POST a message when a deploy fails, such as an ntfy.sh
+        /// Where to POST a message when a deploy fails, a pull or deploy
+        /// keeps failing or the disk is nearly full, such as an ntfy.sh
         /// topic; the log only without it.
         #[arg(long, env = "MADGRADES_ALERT_URL")]
         alert_url: Option<String>,
@@ -88,6 +92,17 @@ enum Command {
     },
     /// Load v1's seed data into its databases again, even when unchanged.
     Reseed,
+    /// Remove the stack's images that no container uses, keeping every
+    /// image the checkout names and the previous site-v2 and api-v2 pins,
+    /// as the deployer does after each deploy (src/prune.rs). Never touches
+    /// volumes.
+    PruneImages {
+        #[arg(long, value_enum, env = "MADGRADES_ENV", default_value = "dev")]
+        environment: Environment,
+        /// Only list what would be removed.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Recreate the deployer service from its current config. The deployer
     /// runs this in a one-off container of its own service, which outlives
     /// the deployer it replaces.
@@ -181,6 +196,14 @@ fn run(command: Command) -> anyhow::Result<()> {
             Ok(())
         }
         Command::Reseed => deploy::reseed(&Compose::new(current_dir()?)),
+        Command::PruneImages {
+            environment,
+            dry_run,
+        } => {
+            let dir = current_dir()?;
+            let checkout = Checkout::open(dir.clone())?;
+            prune::prune(&Compose::new(dir), &checkout, environment, dry_run)
+        }
         Command::ReplaceDeployer => deploy::replace_deployer(&Compose::new(current_dir()?)),
         Command::Split {
             new_percent,
