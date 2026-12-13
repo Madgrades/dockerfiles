@@ -115,11 +115,13 @@ impl Checkout {
         String::from_utf8(out.stdout).with_context(|| format!("{path} at {rev} isn't UTF-8"))
     }
 
-    /// Every commit that changed any of `paths`, newest first.
+    /// Every commit on the checked-out branch's first-parent line that
+    /// changed any of `paths`, newest first: the states the branch was
+    /// deployed in, not those of branches merged into it.
     pub fn revisions(&self, paths: &[&str]) -> anyhow::Result<Vec<String>> {
         let out = self
             .git()
-            .args(["log", "--format=%H", "--"])
+            .args(["log", "--first-parent", "--format=%H", "--"])
             .args(paths)
             .output()
             .context("could not run git log")?;

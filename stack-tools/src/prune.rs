@@ -233,44 +233,50 @@ fn previous_pins(checkout: &Checkout, pins_file: &str) -> anyhow::Result<Vec<Str
     previous_of(&current, revisions.iter().map(|revision| at(revision)))
 }
 
-/// The images each repository of `current`, the pins now, pinned at the
-/// newest revision of `history` (newest first) that pinned it otherwise,
-/// that it doesn't pin now. A repository pinned the same way in every
-/// revision, back to the first, has none. Fails when a revision can't be
-/// read, rather than skipping it and keeping an older image instead.
+/// For each image `current` pins now, the images of its repository pinned
+/// at the newest revision of `history` (newest first) that didn't pin it,
+/// leaving out those pinned now: what ran before it. Going by image, not
+/// repository, a service still on an older pin of a repository that another
+/// service has moved on from keeps its own previous image too. An image
+/// pinned in every revision has none. Fails when a revision can't be read,
+/// rather than skipping it and keeping an older image instead.
 fn previous_of(
     current: &Pins,
     history: impl IntoIterator<Item = anyhow::Result<String>>,
 ) -> anyhow::Result<Vec<String>> {
-    let mut wanted: Vec<(&String, &BTreeSet<String>)> = current.iter().collect();
-    let mut previous = Vec::new();
+    let mut wanted: Vec<(&String, &String)> = current
+        .iter()
+        .flat_map(|(repository, images)| images.iter().map(move |image| (repository, image)))
+        .collect();
+    let mut previous = BTreeSet::new();
     for text in history {
         if wanted.is_empty() {
             break;
         }
         let then = own_pins(&text?);
-        wanted.retain(|(repository, now)| match then.get(*repository) {
-            Some(images) if images == *now => true,
-            // Changed here, or not pinned yet: either way, what it pinned
-            // then and doesn't now is the previous pin.
-            images => {
-                previous.extend(
-                    images
-                        .into_iter()
-                        .flatten()
-                        .filter(|image| !now.contains(*image))
-                        .cloned(),
-                );
-                false
+        wanted.retain(|(repository, image)| {
+            let pinned_then = then.get(*repository);
+            if pinned_then.is_some_and(|images| images.contains(*image)) {
+                return true;
             }
+            // Not pinned yet here: what the repository pinned then and
+            // doesn't now is what ran before.
+            previous.extend(
+                pinned_then
+                    .into_iter()
+                    .flatten()
+                    .filter(|then| !current[*repository].contains(*then))
+                    .cloned(),
+            );
+            false
         });
     }
-    for (repository, _) in wanted {
+    for (_, image) in wanted {
         eprintln!(
-            "{repository} has had one pin since the repo's first commit, so no earlier one is kept"
+            "{image} is pinned in every commit that changed the compose files, so no earlier image is kept"
         );
     }
-    Ok(previous)
+    Ok(previous.into_iter().collect())
 }
 
 /// The images of the stack's own repositories, by repository.
@@ -593,6 +599,21 @@ mod tests {
         // needed, and nothing current is listed as previous.
         let previous = previous_of(&own_pins(&texts[1]), history(&texts[1..])).unwrap();
         assert_eq!(previous, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_service_left_on_the_shared_pin_keeps_its_own_previous_image() {
+        // compose.yml moved stack-tools from t0 to t1, then beta's pins file
+        // overrode only the deployer's with t2. split still runs t1, so t0,
+        // what ran before t1, stays too.
+        let beta = format!("services:\n  deployer:\n    image: {TOOLS}:t2\n");
+        let texts = [
+            shared("t1", None) + &beta,
+            shared("t1", None),
+            shared("t0", None),
+        ];
+        let previous = previous_of(&own_pins(&texts[0]), history(&texts)).unwrap();
+        assert_eq!(previous, [format!("{TOOLS}:t0")]);
     }
 
     #[test]
