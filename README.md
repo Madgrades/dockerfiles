@@ -101,7 +101,22 @@ GitHub needs no access to any host.
   (below). A new api-v2 goes to `compose.beta.yml` first; promoting it is
   copying the pin to `compose.production.yml`. Dependabot opens PRs for the
   other images.
-- **Roll back:** revert that change on `main`.
+- **Roll back:** revert that change on `main`. The previous image is still
+  on the host (see "Old images"), so a revert starts without a download.
+- **Never change a host by hand.** The deployer puts every service back
+  to what `main` pins at its next pull, so a hand change is lost and the
+  repo stops saying what runs.
+
+Pinning api-v2 by hand: take the digest from Madgrades/api.madgrades.com's
+`v2` workflow run on the merge commit (not v1's "Build and Publish", which
+finishes earlier), and check the image was built after the merge
+(`docker buildx imagetools inspect ghcr.io/madgrades/api-v2@<digest>`).
+After the deploy, the site's `/version.json` reports the api-v2 commit it
+reaches (`apiRevision`).
+
+This repository is public: describe hosts in neutral terms ("the
+production host") in files, issues and pull requests, and keep addresses,
+host names, providers and locations in `.env` and the private runbooks.
 
 ### Continuous deployment of site-v2
 
