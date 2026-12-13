@@ -11,7 +11,7 @@ services:
       MADGRADES_COURSE_DB_RELEASE: db-2026-12-13-e7508f7
   # Runs only once production's COMPOSE_PROFILES has site.
   site:
-    image: ghcr.io/madgrades/site-v2:sha-962f690ac258aefdc07291421c90d745eec2030d@sha256:a234ae446b9093da95015f00f1f496449e3cd87de3b85eba24b170764930ab20
+    image: ghcr.io/madgrades/site-v2:sha-a10133d32dd314ec09c0e660b79f60f6cf90c708@sha256:c5fd1d81f562e2e412dafaebc8b1452389cfdc0efab562964c5641127fa92639
     environment:
       MADGRADES_ENV: production
   # The v2 rollout on madgrades.com: the share of visitors who get the new
