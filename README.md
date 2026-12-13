@@ -232,9 +232,11 @@ container, running or stopped, was made from (`stack-tools/src/prune.rs`).
 Public images such as `caddy` or `mariadb` are left alone, since another
 project on the host may share them. It keeps every image
 the checkout's files name in any profile (with a rollback override too),
-and, for site-v2 and api-v2, the image the environment's pins file named
-before the current one, so reverting a pin, or the deploy check's re-pin,
-starts without a download. It only runs `docker image rm`, never with
+and, for each of the stack's repositories, the images `compose.yml` and the
+environment's pins file pinned before the current ones, found in their git
+history, so reverting a pin, or the deploy check's re-pin, starts without a
+download. When it can't be sure of those, such as in a shallow clone, it
+removes nothing and logs why. It only runs `docker image rm`, never with
 `--force`, and never touches volumes, containers, networks or the build
 cache. When `git pull` or an image pull fails with a full disk (ENOSPC),
 it removes them at once and tries again, once.

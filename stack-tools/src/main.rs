@@ -93,9 +93,9 @@ enum Command {
     /// Load v1's seed data into its databases again, even when unchanged.
     Reseed,
     /// Remove the stack's images that no container uses, keeping every
-    /// image the checkout names and the previous site-v2 and api-v2 pins,
-    /// as the deployer does after each deploy (src/prune.rs). Never touches
-    /// volumes.
+    /// image the checkout names and the image each of its repositories had
+    /// pinned before, as the deployer does after each deploy (src/prune.rs).
+    /// Never touches volumes.
     PruneImages {
         #[arg(long, value_enum, env = "MADGRADES_ENV", default_value = "dev")]
         environment: Environment,
