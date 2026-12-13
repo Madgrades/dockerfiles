@@ -67,12 +67,21 @@ jq -e '.passed == true' "$report" >/dev/null || { echo "$tag's gates didn't pass
 
 # Each assigned on its own line, so a failed request stops the script rather
 # than comparing as an empty date.
-created() { releases api "repos/$repo/releases/tags/$1" --jq .created_at; }
-tag_at=$(created "$tag")
-pinned_at=$(created "$pinned") || {
-  echo "$file pins $pinned, which isn't a course-db release; fix the pin first" >&2
-  exit 1
+# A release that doesn't exist (404) is told apart from a failed request.
+errors=$(mktemp)
+trap 'rm -f "$report" "$errors"' EXIT
+created() {
+  if ! releases api "repos/$repo/releases/tags/$1" --jq .created_at 2>"$errors"; then
+    if grep -q 'HTTP 404' "$errors"; then
+      echo "course-db has no release $1${2:+; $2}" >&2
+    else
+      cat "$errors" >&2
+    fi
+    return 1
+  fi
 }
+tag_at=$(created "$tag")
+pinned_at=$(created "$pinned" "$file pins it, so fix the pin first")
 if [[ $pinned_at > $tag_at ]]; then
   echo "course-db $tag is older than the pinned $pinned on $where; leaving the pin"
   exit 0
@@ -93,6 +102,14 @@ for other in $open; do
 done
 
 branch=$prefix$tag
+# A person closing this pin's PR without merging it stops the pin, even
+# though the release workflow and the promote workflow keep asking for it.
+closed=$(gh pr list --repo Madgrades/dockerfiles --head "$branch" --state closed --json mergedAt \
+  --jq '[.[] | select(.mergedAt == null)] | length')
+if ((closed > 0)); then
+  echo "a person closed the PR pinning course-db $tag on $where; leaving it"
+  exit 0
+fi
 url=$(gh pr list --repo Madgrades/dockerfiles --head "$branch" --state open --json url --jq '.[0].url // ""')
 if [[ -z $url ]]; then
   if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then

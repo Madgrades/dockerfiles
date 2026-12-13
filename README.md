@@ -180,7 +180,9 @@ images ignore it.
    the beta itself, with that release. If they pass, it runs
    `scripts/pin-course-db <tag> production`.
 
-Rolling data back is reverting the pin's PR (or editing the pin by hand).
+Closing a pin's PR without merging it stops that pin: the script never opens
+it again. Rolling data back is reverting the pin's PR (or editing the pin by
+hand).
 api-v2 keeps the newest release besides the one it serves on disk, so
 going back one pin needs no download. The script never pins a release an
 environment has moved away from, so the promote workflow leaves a rolled

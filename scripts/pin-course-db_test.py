@@ -5,8 +5,9 @@ touches GitHub.
     scripts/pin-course-db_test.py
 
 The stand-in serves releases from $FAKE_RELEASES (tag per line; a tag not listed doesn't exist),
-reports every gate passed unless $FAKE_FAILED names the tag, lists no open PRs, and logs every
-call to $FAKE_LOG.
+reports every gate passed unless $FAKE_FAILED names the tag, logs every call to $FAKE_LOG, and
+answers what the script's --jq would give: for the pin's own branch, $FAKE_CLOSED closed unmerged
+PRs (0 by default) and $FAKE_OPEN_URL as its open PR (none by default); no other open PRs.
 """
 
 import os
@@ -34,7 +35,11 @@ FAKE_GH = textwrap.dedent(
         tag=${2##*/}
         grep -qx "$tag" "$FAKE_RELEASES" || { echo "HTTP 404" >&2; exit 1; }
         echo "${tag:3:10}T00:00:00Z" ;;
-      "pr list") ;;
+      "pr list")
+        if [[ " $* " == *" --head "* ]]; then
+          if [[ " $* " == *" --state closed "* ]]; then echo "${FAKE_CLOSED:-0}"
+          else echo "${FAKE_OPEN_URL:-}"; fi
+        fi ;;
       "pr create") echo "https://example.invalid/pull/1" ;;
     esac
     """
@@ -132,13 +137,33 @@ class PinCourseDbTest(unittest.TestCase):
         self.assertIn("MADGRADES_COURSE_DB_RELEASE: db-2026-12-12-ccccccc", pinned)
         self.assertIn("gh pr merge https://example.invalid/pull/1 --auto", self.log.read_text())
 
-    def test_pins_a_release_pinned_once_through_a_merge(self):
-        # Pinned once, by a merge commit: not a rollback.
+    def test_counts_a_pin_a_merge_commit_added(self):
+        # B came in through a merge and went out by a plain commit: still a rollback.
         self.commit_pin("db-2026-12-10-aaaaaaa", "A")
         self.commit_pin("db-2026-12-11-bbbbbbb", "B", merge=True)
-        code, out = self.pin("db-2026-12-12-ccccccc")
+        self.commit_pin("db-2026-12-12-ccccccc", "C")
+        code, out = self.pin("db-2026-12-11-bbbbbbb")
         self.assertEqual(code, 0, out)
-        self.assertTrue(self.pushed("db-2026-12-12-ccccccc"))
+        self.assertIn("moved away from it", out)
+        self.assertFalse(self.pushed("db-2026-12-11-bbbbbbb"))
+
+    def test_leaves_a_pin_a_person_closed(self):
+        self.commit_pin("db-2026-12-10-aaaaaaa", "A")
+        code, out = self.pin("db-2026-12-12-ccccccc", FAKE_CLOSED="1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("a person closed the PR", out)
+        self.assertFalse(self.pushed("db-2026-12-12-ccccccc"))
+
+    def test_turns_auto_merge_on_again_for_an_open_pin(self):
+        self.commit_pin("db-2026-12-10-aaaaaaa", "A")
+        self.assertEqual(self.pin("db-2026-12-12-ccccccc")[0], 0)
+        self.log.write_text("")
+        self.git("switch", "-q", "--detach", "origin/main")
+        code, out = self.pin("db-2026-12-12-ccccccc", FAKE_OPEN_URL="https://example.invalid/pull/7")
+        self.assertEqual(code, 0, out)
+        calls = self.log.read_text()
+        self.assertNotIn("gh pr create", calls)
+        self.assertIn("gh pr merge https://example.invalid/pull/7 --auto", calls)
 
     def test_leaves_a_release_the_pin_moved_away_from(self):
         self.commit_pin("db-2026-12-10-aaaaaaa", "A")
@@ -167,7 +192,7 @@ class PinCourseDbTest(unittest.TestCase):
         self.commit_pin("db-2026-12-08-eeeeeee", "a pin to nothing")
         code, out = self.pin("db-2026-12-12-ccccccc")
         self.assertNotEqual(code, 0)
-        self.assertIn("pins db-2026-12-08-eeeeeee, which isn't a course-db release", out)
+        self.assertIn("course-db has no release db-2026-12-08-eeeeeee; compose.beta.yml pins it", out)
 
     def test_opens_a_pr_for_its_own_leftover_branch(self):
         self.commit_pin("db-2026-12-10-aaaaaaa", "A")
