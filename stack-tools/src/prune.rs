@@ -617,6 +617,13 @@ mod tests {
     }
 
     #[test]
+    fn a_revert_keeps_the_image_it_reverted() {
+        let texts = [shared("t1", None), shared("t2", None), shared("t1", None)];
+        let previous = previous_of(&own_pins(&texts[0]), history(&texts)).unwrap();
+        assert_eq!(previous, [format!("{TOOLS}:t2")]);
+    }
+
+    #[test]
     fn a_repository_added_later_or_never_changed_has_no_previous_pin() {
         let texts = [shared("t1", Some("s1")), shared("t1", None)];
         let previous = previous_of(&own_pins(&texts[0]), history(&texts)).unwrap();
