@@ -171,7 +171,7 @@ services:
   # whatever else changed, itself last.
   deployer:
     <<: *service
-    image: ghcr.io/madgrades/stack-tools:sha-a9d76638f55d8f3a000c35bde015401a02cb9cb6@sha256:fc245660d8f7d32ffe2752539d125990a43f113b9731309f3355d9de9a513873
+    image: ghcr.io/madgrades/stack-tools:sha-289e2b9b399d7e56de69e433e0e118ce3d6015aa@sha256:ce4f579d288a0c19ff3644bbd7147ae94863cf7f9a26c506f2e0d4d941c6fc64
     command: deploy
     # Compose, run in here, resolves the stack's bind mounts against the
     # checkout's path, which the Docker daemon then reads on the host, so the
