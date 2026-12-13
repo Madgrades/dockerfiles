@@ -9,7 +9,7 @@ services:
     environment:
       MADGRADES_SITE_MOVED_TO: https://madgrades.com
   api-v2:
-    image: ghcr.io/madgrades/api-v2:sha-41845b0f4376a65300bbe51d39e6277dcc58357c@sha256:a2ec3625e5c09d44ab63c2df37f0d58a6ecbf8e7ab766793f878e410ea15531c
+    image: ghcr.io/madgrades/api-v2:sha-fb289d0a9cfa1261271c09c72cd1d5d88ad60af3@sha256:c50c1c95b8553a09ad6d18f2d6ebe37130f68c223c72dbd518e919a6d02215d1
     # The course-db release it serves (README.md, "Continuous deployment of
     # course data"). Rolling data back is reverting this pin.
     environment:
