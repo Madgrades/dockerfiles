@@ -4,7 +4,8 @@
 # "Continuous deployment of course data"). course-db's release workflow runs
 # it for the beta once a release passes its gates, and its promote workflow
 # for production once the beta has served the release and a canary against
-# the beta passes. GH_TOKEN must be able to push here and open pull requests.
+# the beta passes. GH_TOKEN must be able to open pull requests here, and git
+# to push (course-db runs `gh auth setup-git`, so no checkout keeps a token).
 #
 #   scripts/pin-course-db db-2026-12-13-6da653d beta|production
 #
@@ -46,9 +47,10 @@ fi
 
 # A tag main's pin gained and then lost was rolled back, or superseded and
 # rolled back to: leave it.
-changes=$(git log --first-parent --diff-merges=first-parent --format=%H \
-  -S"MADGRADES_COURSE_DB_RELEASE: $tag" origin/main -- "$file")
-if (($(grep -c . <<<"$changes") >= 2)); then
+# --no-patch: with --diff-merges, git log prints each commit's patch too.
+changes=$(git log --first-parent --diff-merges=first-parent --no-patch --format=%H \
+  -S"MADGRADES_COURSE_DB_RELEASE: $tag" origin/main -- "$file" | wc -l)
+if ((changes >= 2)); then
   echo "$where was pinned to course-db $tag before and moved away from it; leaving it"
   exit 0
 fi
@@ -67,7 +69,10 @@ jq -e '.passed == true' "$report" >/dev/null || { echo "$tag's gates didn't pass
 # than comparing as an empty date.
 created() { releases api "repos/$repo/releases/tags/$1" --jq .created_at; }
 tag_at=$(created "$tag")
-pinned_at=$(created "$pinned")
+pinned_at=$(created "$pinned") || {
+  echo "$file pins $pinned, which isn't a course-db release; fix the pin first" >&2
+  exit 1
+}
 if [[ $pinned_at > $tag_at ]]; then
   echo "course-db $tag is older than the pinned $pinned on $where; leaving the pin"
   exit 0
@@ -90,21 +95,33 @@ done
 branch=$prefix$tag
 url=$(gh pr list --repo Madgrades/dockerfiles --head "$branch" --state open --json url --jq '.[0].url // ""')
 if [[ -z $url ]]; then
-  # A branch with no open PR was closed by a person, or left by a run that
-  # failed: leave it for a person rather than reopen it.
   if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
-    echo "$branch exists with no open PR; delete it to pin $tag on $where again" >&2
-    exit 1
-  fi
-  sed -i -E "s|$pattern|\\1$tag|" "$file"
-  git switch -q -c "$branch"
-  git -c user.name='madgrades-automator[bot]' \
-    -c user.email='245972076+madgrades-automator[bot]@users.noreply.github.com' \
-    commit -q -m "Pin course-db $tag on $where" -m "Serves the course data release $repo@$tag
+    # A branch with no open PR, left by a run that failed after pushing:
+    # open the PR if its head is this script's own pin commit, one commit on
+    # main's history that sets this pin and nothing else. Anything else is a
+    # person's, so leave it.
+    git fetch -q origin "$branch"
+    head=FETCH_HEAD
+    if [[ $(git log -1 --format=%ae "$head") == *'madgrades-automator[bot]@users.noreply.github.com' ]] \
+      && git merge-base --is-ancestor "$head^" origin/main \
+      && [[ $(git diff --name-only "$head^" "$head") == "$file" ]] \
+      && [[ $(git show "$head:$file" | grep -E "$pattern" | sed -E 's/^ *MADGRADES_COURSE_DB_RELEASE: //') == "$tag" ]]; then
+      echo "$branch is this script's pin with no open PR; opening one"
+    else
+      echo "$branch exists with no open PR and isn't this script's pin; delete it to pin $tag on $where" >&2
+      exit 1
+    fi
+  else
+    sed -i -E "s|$pattern|\\1$tag|" "$file"
+    git switch -q -c "$branch"
+    git -c user.name='madgrades-automator[bot]' \
+      -c user.email='245972076+madgrades-automator[bot]@users.noreply.github.com' \
+      commit -q -m "Pin course-db $tag on $where" -m "Serves the course data release $repo@$tag
 on $where, from $pinned. It passed course-db's release gates
 (vet_db_pr.py and madgrades-verifier)$(
-  [[ $env == production ]] && printf ',\nand the beta served it with a canary check passing')." -- "$file"
-  git push -q origin "$branch"
+    [[ $env == production ]] && printf ',\nand the beta served it with a canary check passing')." -- "$file"
+    git push -q origin "$branch"
+  fi
 fi
 
 # Older automatic pins for this environment would conflict with this one or

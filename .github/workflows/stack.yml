@@ -164,6 +164,10 @@ jobs:
       - name: Test the rollout report
         if: env.SKIP != 'true'
         run: scripts/rollout/report_test.py
+      # Against a local git origin and a stand-in for gh.
+      - name: Test pin-course-db
+        if: env.SKIP != 'true'
+        run: scripts/pin-course-db_test.py
       # Caddy, the split decider and stand-ins for both variants, end to end.
       - name: Test the split
         if: env.SKIP != 'true'

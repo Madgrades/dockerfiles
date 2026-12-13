@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Tests of scripts/pin-course-db against a local git origin and a stand-in for gh, so no test
+touches GitHub.
+
+    scripts/pin-course-db_test.py
+
+The stand-in serves releases from $FAKE_RELEASES (tag per line; a tag not listed doesn't exist),
+reports every gate passed unless $FAKE_FAILED names the tag, lists no open PRs, and logs every
+call to $FAKE_LOG.
+"""
+
+import os
+import subprocess
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).with_name("pin-course-db").resolve()
+BOT = "245972076+madgrades-automator[bot]@users.noreply.github.com"
+
+FAKE_GH = textwrap.dedent(
+    """\
+    #!/usr/bin/env bash
+    echo "gh $*" >> "$FAKE_LOG"
+    case "$1 $2" in
+      "release download")
+        tag=$3 out=
+        while [[ $# -gt 0 ]]; do [[ $1 == --output ]] && out=$2; shift; done
+        grep -qx "$tag" "$FAKE_RELEASES" || exit 1
+        if [[ $tag == "${FAKE_FAILED:-}" ]]; then echo '{"passed":false}' > "$out"
+        else echo '{"passed":true}' > "$out"; fi ;;
+      "api "*)
+        tag=${2##*/}
+        grep -qx "$tag" "$FAKE_RELEASES" || { echo "HTTP 404" >&2; exit 1; }
+        echo "${tag:3:10}T00:00:00Z" ;;
+      "pr list") ;;
+      "pr create") echo "https://example.invalid/pull/1" ;;
+    esac
+    """
+)
+
+
+def compose(tag):
+    return f"services:\n  api-v2:\n    environment:\n      MADGRADES_COURSE_DB_RELEASE: {tag}\n"
+
+
+class PinCourseDbTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.origin = self.tmp / "origin.git"
+        self.work = self.tmp / "work"
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "gh").write_text(FAKE_GH)
+        (bin_dir / "gh").chmod(0o755)
+        self.releases = self.tmp / "releases"
+        self.log = self.tmp / "gh.log"
+        self.log.write_text("")
+        self.env = dict(
+            os.environ,
+            PATH=f"{bin_dir}:{os.environ['PATH']}",
+            GH_TOKEN="test",
+            FAKE_RELEASES=str(self.releases),
+            FAKE_LOG=str(self.log),
+            GIT_CONFIG_GLOBAL="/dev/null",
+            GIT_CONFIG_NOSYSTEM="1",
+        )
+        self.git("init", "-q", "--bare", str(self.origin), cwd=self.tmp)
+        self.git("init", "-q", "-b", "main", str(self.work), cwd=self.tmp)
+        self.git("remote", "add", "origin", str(self.origin))
+        self.releases.write_text(
+            "\n".join(
+                [
+                    "db-2026-12-09-ddddddd",
+                    "db-2026-12-10-aaaaaaa",
+                    "db-2026-12-11-bbbbbbb",
+                    "db-2026-12-12-ccccccc",
+                ]
+            )
+            + "\n"
+        )
+
+    def tearDown(self):
+        subprocess.run(["rm", "-rf", str(self.tmp)], check=True)
+
+    def git(self, *args, cwd=None):
+        return subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+            cwd=cwd or self.work,
+            env=getattr(self, "env", None),
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+
+    def commit_pin(self, tag, message, merge=False):
+        """Pins `tag` on the beta's main, through a merge commit if `merge`."""
+        if merge:
+            self.git("switch", "-q", "-c", "side")
+        (self.work / "compose.beta.yml").write_text(compose(tag))
+        self.git("add", "compose.beta.yml")
+        self.git("commit", "-qm", message)
+        if merge:
+            self.git("switch", "-q", "main")
+            self.git("merge", "-q", "--no-ff", "-m", f"Merge {message}", "side")
+            self.git("branch", "-q", "-D", "side")
+        self.git("push", "-q", "origin", "main")
+
+    def pin(self, tag, **env):
+        run = subprocess.run(
+            [str(SCRIPT), tag, "beta"],
+            cwd=self.work,
+            env={**self.env, **env},
+            capture_output=True,
+            text=True,
+        )
+        return run.returncode, run.stdout + run.stderr
+
+    def branch(self, tag):
+        return f"auto-pin-course-db-beta-{tag}"
+
+    def pushed(self, tag):
+        return self.branch(tag) in self.git("ls-remote", "--heads", "origin")
+
+    def test_pins_a_newer_release_and_opens_a_pr(self):
+        self.commit_pin("db-2026-12-10-aaaaaaa", "A")
+        code, out = self.pin("db-2026-12-12-ccccccc")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(self.pushed("db-2026-12-12-ccccccc"))
+        pinned = self.git("show", f"origin/{self.branch('db-2026-12-12-ccccccc')}:compose.beta.yml")
+        self.assertIn("MADGRADES_COURSE_DB_RELEASE: db-2026-12-12-ccccccc", pinned)
+        self.assertIn("gh pr merge https://example.invalid/pull/1 --auto", self.log.read_text())
+
+    def test_pins_a_release_pinned_once_through_a_merge(self):
+        # Pinned once, by a merge commit: not a rollback.
+        self.commit_pin("db-2026-12-10-aaaaaaa", "A")
+        self.commit_pin("db-2026-12-11-bbbbbbb", "B", merge=True)
+        code, out = self.pin("db-2026-12-12-ccccccc")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(self.pushed("db-2026-12-12-ccccccc"))
+
+    def test_leaves_a_release_the_pin_moved_away_from(self):
+        self.commit_pin("db-2026-12-10-aaaaaaa", "A")
+        self.commit_pin("db-2026-12-11-bbbbbbb", "B", merge=True)
+        self.commit_pin("db-2026-12-10-aaaaaaa", "Revert B")
+        code, out = self.pin("db-2026-12-11-bbbbbbb")
+        self.assertEqual(code, 0, out)
+        self.assertIn("moved away from it", out)
+        self.assertFalse(self.pushed("db-2026-12-11-bbbbbbb"))
+
+    def test_leaves_an_older_release(self):
+        self.commit_pin("db-2026-12-10-aaaaaaa", "A")
+        code, out = self.pin("db-2026-12-09-ddddddd")
+        self.assertEqual(code, 0, out)
+        self.assertIn("older than the pinned", out)
+        self.assertFalse(self.pushed("db-2026-12-09-ddddddd"))
+
+    def test_refuses_a_release_whose_gates_failed(self):
+        self.commit_pin("db-2026-12-10-aaaaaaa", "A")
+        code, out = self.pin("db-2026-12-12-ccccccc", FAKE_FAILED="db-2026-12-12-ccccccc")
+        self.assertNotEqual(code, 0)
+        self.assertIn("gates didn't pass", out)
+        self.assertFalse(self.pushed("db-2026-12-12-ccccccc"))
+
+    def test_says_so_when_the_pinned_release_does_not_exist(self):
+        self.commit_pin("db-2026-12-08-eeeeeee", "a pin to nothing")
+        code, out = self.pin("db-2026-12-12-ccccccc")
+        self.assertNotEqual(code, 0)
+        self.assertIn("pins db-2026-12-08-eeeeeee, which isn't a course-db release", out)
+
+    def test_opens_a_pr_for_its_own_leftover_branch(self):
+        self.commit_pin("db-2026-12-10-aaaaaaa", "A")
+        self.assertEqual(self.pin("db-2026-12-12-ccccccc")[0], 0)
+        self.log.write_text("")
+        self.git("switch", "-q", "--detach", "origin/main")
+        code, out = self.pin("db-2026-12-12-ccccccc")
+        self.assertEqual(code, 0, out)
+        self.assertIn("opening one", out)
+        self.assertIn("gh pr create", self.log.read_text())
+
+    def test_leaves_a_leftover_branch_a_person_changed(self):
+        self.commit_pin("db-2026-12-10-aaaaaaa", "A")
+        self.git("switch", "-q", "-c", "person")
+        (self.work / "compose.beta.yml").write_text(compose("db-2026-12-12-ccccccc"))
+        self.git("commit", "-qam", "by hand")
+        self.git("push", "-q", "origin", f"person:{self.branch('db-2026-12-12-ccccccc')}")
+        code, out = self.pin("db-2026-12-12-ccccccc")
+        self.assertNotEqual(code, 0)
+        self.assertIn("isn't this script's pin", out)
+
+    def test_the_bot_commit_is_what_the_leftover_check_expects(self):
+        self.commit_pin("db-2026-12-10-aaaaaaa", "A")
+        self.pin("db-2026-12-12-ccccccc")
+        author = self.git("log", "-1", "--format=%ae", f"origin/{self.branch('db-2026-12-12-ccccccc')}")
+        self.assertEqual(author.strip(), BOT)
+
+
+if __name__ == "__main__":
+    unittest.main()
