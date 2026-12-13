@@ -100,7 +100,9 @@ pub fn once(compose: &Compose, checkout: &Checkout, settings: &Settings) -> anyh
     eprintln!("Deploying {head}");
     let result = deploy(compose, checkout, settings, &head);
     match &result {
-        Ok(()) => remove_unused_images(compose, checkout, settings),
+        Ok(()) => {
+            remove_unused_images(compose, checkout, settings, &head, &mut false);
+        }
         Err(error) => alert::send(
             settings.alert_url.as_deref(),
             &format!("deploying {head}: {error:#}"),
@@ -152,6 +154,7 @@ pub fn forever(compose: &Compose, checkout: &Checkout, settings: &Settings) -> a
     let mut pulls = Streak::default();
     let mut deploys = Streak::default();
     let mut low_disk = false;
+    let mut prune_failing = false;
     loop {
         let pulled = prune::with_room(compose, checkout, settings.environment, "git pull", || {
             checkout.pull()
@@ -194,9 +197,15 @@ pub fn forever(compose: &Compose, checkout: &Checkout, settings: &Settings) -> a
                                 &format!("Deployed {head} after {failures} failed tries in a row"),
                             );
                         }
-                        deployed = Some(head);
                         alerted = None;
-                        remove_unused_images(compose, checkout, settings);
+                        remove_unused_images(
+                            compose,
+                            checkout,
+                            settings,
+                            &head,
+                            &mut prune_failing,
+                        );
+                        deployed = Some(head);
                     }
                     Err(error) => {
                         let message = format!("deploying {head}: {error:#}");
@@ -239,8 +248,8 @@ fn check_disk(compose: &Compose, alert_url: Option<&str>, was_low: bool) -> bool
         if !was_low {
             let message = format!(
                 "The disk is down to {}, under the {:.0}% the deployer alerts at. Deploys \
-                 fail once it fills. Old images are removed after each deploy, so something \
-                 else may be filling it.",
+                 fail once it fills. Old images are removed after each deploy, unless that \
+                 fails, which alerts too; otherwise something else may be filling it.",
                 space.describe(),
                 disk::MIN_FREE * 100.0
             );
@@ -253,12 +262,39 @@ fn check_disk(compose: &Compose, alert_url: Option<&str>, was_low: bool) -> bool
     }
 }
 
-/// Removes the images nothing uses after a deploy, keeping the previous
-/// pins for a rollback (src/prune.rs). A failure only logs: the deploy is
-/// done, and the next one tries again.
-fn remove_unused_images(compose: &Compose, checkout: &Checkout, settings: &Settings) {
-    if let Err(error) = prune::prune(compose, checkout, settings.environment, false) {
-        eprintln!("warning: could not remove unused images: {error:#}");
+/// Removes the images nothing uses after a deploy of `head`, keeping the
+/// previous pins for a rollback (src/prune.rs). A failure doesn't fail the
+/// deploy, which is done, and the next deploy tries again; but the disk
+/// fills while it keeps failing, so it alerts, as a low disk does, once
+/// until a prune works again (`failing`), and then says so.
+fn remove_unused_images(
+    compose: &Compose,
+    checkout: &Checkout,
+    settings: &Settings,
+    head: &str,
+    failing: &mut bool,
+) {
+    let alert_url = settings.alert_url.as_deref();
+    match prune::prune(compose, checkout, settings.environment, false) {
+        Ok(()) => {
+            if std::mem::take(failing) {
+                alert::send_titled(
+                    alert_url,
+                    alert::RECOVERED,
+                    &format!("Old images are removed again, after deploying {head}"),
+                );
+            }
+        }
+        Err(error) => {
+            let message = format!(
+                "Old images weren't removed after deploying {head}, so they stay on the \
+                 disk until a later deploy removes them: {error:#}"
+            );
+            eprintln!("warning: {message}");
+            if !std::mem::replace(failing, true) {
+                alert::send_titled(alert_url, alert::PRUNE_FAILED, &message);
+            }
+        }
     }
 }
 
