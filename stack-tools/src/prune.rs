@@ -194,10 +194,13 @@ fn image_id(reference: &str) -> anyhow::Result<Option<String>> {
     if stderr.contains("no such image") || stderr.contains("not found") {
         return Ok(None);
     }
+    // Docker's message goes to the log, not into the error, which an alert
+    // may send on.
+    eprintln!("{}", stderr.trim());
     bail!(
-        "docker image inspect {reference} failed: {}: {}",
-        out.status,
-        stderr.trim()
+        "docker image inspect {reference} failed{}: {}",
+        no_space_note(&out.stderr),
+        out.status
     )
 }
 

@@ -248,8 +248,8 @@ fn check_disk(compose: &Compose, alert_url: Option<&str>, was_low: bool) -> bool
         if !was_low {
             let message = format!(
                 "The disk is down to {}, under the {:.0}% the deployer alerts at. Deploys \
-                 fail once it fills. Old images are removed after each deploy, so something \
-                 else may be filling it.",
+                 fail once it fills. Old images are removed after each deploy, unless that \
+                 fails, which alerts too; otherwise something else may be filling it.",
                 space.describe(),
                 disk::MIN_FREE * 100.0
             );
