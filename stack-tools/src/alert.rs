@@ -13,6 +13,7 @@ pub fn send(url: Option<&str>, message: &str) {
 
 /// The alerts' titles.
 pub const FAILED: &str = "Madgrades deploy failed";
+pub const STUCK: &str = "Madgrades deployer stuck";
 pub const LOW_DISK: &str = "Madgrades deployer: disk nearly full";
 pub const RECOVERED: &str = "Madgrades deployer recovered";
 

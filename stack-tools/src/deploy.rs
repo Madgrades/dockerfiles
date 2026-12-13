@@ -169,8 +169,9 @@ pub fn forever(compose: &Compose, checkout: &Checkout, settings: &Settings) -> a
             Err(error) => {
                 eprintln!("error: {error:#}");
                 if pulls.failed() {
-                    alert::send(
+                    alert::send_titled(
                         alert_url,
+                        alert::STUCK,
                         &format!(
                             "git pull failed {FAILURES_TO_ALERT} times in a row, so nothing new \
                              deploys; the deployer keeps trying every interval. Last: {error:#}"

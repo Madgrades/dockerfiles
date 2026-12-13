@@ -2,8 +2,10 @@
 //! it replaced on disk, 300 to 400 MB for site-v2 and api-v2, and nothing
 //! else removes them, so a host's disk fills and its deploys stop.
 //!
-//! Only images of the repositories the stack's compose files name, in any
-//! profile, are removed, and of those it keeps:
+//! Only images of the stack's own repositories under ghcr.io/madgrades/
+//! that its compose files name, in any profile, are removed; public images
+//! such as caddy or mariadb, which another project on the host may share,
+//! are left alone. Of those it keeps:
 //! - every image a container was made from, running or stopped, such as the
 //!   seed data's, whose stopped container records which image it ran;
 //! - every image the checkout's files name, in every profile and with and
@@ -23,6 +25,8 @@ use std::{
     process::{Command, Stdio},
 };
 
+use anyhow::{Context, bail};
+
 use crate::{
     checkout::Checkout,
     compose::{self, Compose},
@@ -34,6 +38,9 @@ const KEEP_PREVIOUS: [&str; 2] = ["ghcr.io/madgrades/site-v2", "ghcr.io/madgrade
 
 /// How many of the pins file's commits are searched for the previous pins.
 const HISTORY: usize = 200;
+
+/// The registry namespace of the stack's own images, the only ones removed.
+const OWN: &str = "ghcr.io/madgrades/";
 
 /// What a command prints when the disk is full (ENOSPC).
 const NO_SPACE: &str = "no space left on device";
@@ -100,16 +107,22 @@ pub fn prune(
     };
     let pinned_images = compose.all_images()?;
     let mut keep: Vec<Reference> = pinned_images.iter().map(|r| Reference::parse(r)).collect();
-    let repositories: HashSet<String> = keep.iter().map(|r| r.repository.clone()).collect();
-    for image in previous_pins(checkout, pins_file)? {
+    let repositories: HashSet<String> = keep
+        .iter()
+        .map(|r| r.repository.clone())
+        .filter(|repository| repository.starts_with(OWN))
+        .collect();
+    let previous = previous_pins(checkout, pins_file)?;
+    for image in &previous {
         eprintln!("Keeping the previous pin {image}");
-        keep.push(Reference::parse(&image));
+        keep.push(Reference::parse(image));
     }
     let mut ids = in_use()?;
-    // Belt and braces beside the names: the IDs of the images named.
-    for reference in &pinned_images {
-        if let Ok(id) = compose::docker(["image", "inspect", "-f", "{{.Id}}", reference]) {
-            ids.insert(id.trim().to_owned());
+    // Belt and braces beside the names: the IDs of the images named. An
+    // image not on disk, such as a profile's this host doesn't run, has none.
+    for reference in pinned_images.iter().chain(&previous) {
+        if let Some(id) = image_id(reference)? {
+            ids.insert(id);
         }
     }
     let listed = parse_listing(&compose::docker([
@@ -119,7 +132,7 @@ pub fn prune(
         "--no-trunc",
         "--format",
         LISTING,
-    ])?);
+    ])?)?;
     let unused = removable(&listed, &repositories, &keep, &ids);
     if unused.is_empty() {
         eprintln!("No unused images to remove");
@@ -141,30 +154,49 @@ pub fn prune(
 /// its last. Never with --force, so Docker refuses an image a container
 /// uses, even one started since the listing.
 fn remove(id: &str, references: &[String]) {
+    let names = references.join(" ");
     for reference in references {
-        if !exists(id) {
-            break;
+        match image_id(id) {
+            Ok(Some(_)) => {}
+            Ok(None) => break,
+            Err(error) => {
+                eprintln!("warning: could not remove {names}: {error:#}");
+                return;
+            }
         }
+        // Another name may still work, such as the digest when the tag
+        // doesn't.
         if let Err(error) = compose::docker(["image", "rm", reference]) {
             eprintln!("warning: could not remove {reference}: {error:#}");
-            return;
         }
     }
-    if exists(id) {
-        eprintln!("warning: {} is still there", references.join(" "));
-    } else {
-        eprintln!("Removed {}", references.join(" "));
+    match image_id(id) {
+        Ok(None) => eprintln!("Removed {names}"),
+        Ok(Some(_)) => eprintln!("warning: {names} is still there"),
+        Err(error) => eprintln!("warning: could not tell whether {names} is gone: {error:#}"),
     }
 }
 
-/// Whether image `id` is still on disk.
-fn exists(id: &str) -> bool {
-    Command::new("docker")
-        .args(["image", "inspect", "-f", "{{.Id}}", id])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+/// The ID of the image `reference` names, or `None` when it isn't on disk.
+/// Fails on any other error, such as the daemon not answering.
+fn image_id(reference: &str) -> anyhow::Result<Option<String>> {
+    let out = Command::new("docker")
+        .args(["image", "inspect", "-f", "{{.Id}}", reference])
+        .stdin(Stdio::null())
+        .output()
+        .context("could not run docker image inspect")?;
+    if out.status.success() {
+        return Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned()));
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr).to_ascii_lowercase();
+    if stderr.contains("no such image") || stderr.contains("not found") {
+        return Ok(None);
+    }
+    bail!(
+        "docker image inspect {reference} failed: {}: {}",
+        out.status,
+        stderr.trim()
+    )
 }
 
 /// The image `pins`, a compose file, names for `repository`.
@@ -199,6 +231,11 @@ fn previous_pins(checkout: &Checkout, file: &str) -> anyhow::Result<Vec<String>>
             }
             _ => true,
         });
+    }
+    for (repository, _) in wanted {
+        eprintln!(
+            "warning: no earlier {repository} pin in {file}'s last {HISTORY} changes, so none is kept for a rollback"
+        );
     }
     Ok(previous)
 }
@@ -259,19 +296,24 @@ struct Listed {
     digest: Option<String>,
 }
 
-fn parse_listing(out: &str) -> Vec<Listed> {
+/// Parses the listing, failing on any line it doesn't understand, so an
+/// image's name in another repository is never missed.
+fn parse_listing(out: &str) -> anyhow::Result<Vec<Listed>> {
     let some = |field: &str| (field != "<none>" && !field.is_empty()).then(|| field.to_owned());
     out.lines()
-        .filter_map(|line| {
-            let mut fields = line.trim().split('\t');
-            let id = fields.next().filter(|id| !id.is_empty())?;
-            Some(Listed {
-                id: id.to_owned(),
-                repository: some(fields.next()?),
-                tag: some(fields.next()?),
-                digest: some(fields.next()?),
-            })
-        })
+        .map(|line| line.trim_end_matches('\r'))
+        .filter(|line| !line.is_empty())
+        .map(
+            |line| match line.split('\t').collect::<Vec<_>>().as_slice() {
+                [id, repository, tag, digest] if !id.is_empty() => Ok(Listed {
+                    id: (*id).to_owned(),
+                    repository: some(repository),
+                    tag: some(tag),
+                    digest: some(digest),
+                }),
+                _ => bail!("unexpected line in docker image ls: {line:?}"),
+            },
+        )
         .collect()
 }
 
@@ -377,7 +419,8 @@ mod tests {
         let listed = parse_listing(
             &(line("sha256:1", SITE, "<none>", "sha256:aa")
                 + &line("sha256:2", "<none>", "<none>", "<none>")),
-        );
+        )
+        .unwrap();
         assert_eq!(
             listed[0],
             Listed {
@@ -388,6 +431,8 @@ mod tests {
             }
         );
         assert_eq!(listed[1].repository, None);
+        // A line cut short fails the whole listing rather than being skipped.
+        assert!(parse_listing(&format!("sha256:3\t{SITE}\tsha-1\n")).is_err());
     }
 
     #[test]
@@ -411,7 +456,8 @@ mod tests {
                 line("sha256:tagged", SITE, "sha-cur", "sha256:t"),
             ]
             .concat(),
-        );
+        )
+        .unwrap();
         let repositories: HashSet<String> = [SITE.to_owned()].into();
         let keep = [
             Reference::parse(&format!("{SITE}:sha-cur@sha256:c")),
@@ -429,7 +475,7 @@ mod tests {
 
     #[test]
     fn an_image_in_use_stays_whatever_its_name() {
-        let listed = parse_listing(&line("sha256:cur", SITE, "<none>", "sha256:c"));
+        let listed = parse_listing(&line("sha256:cur", SITE, "<none>", "sha256:c")).unwrap();
         let repositories: HashSet<String> = [SITE.to_owned()].into();
         let ids: HashSet<String> = ["sha256:cur".to_owned()].into();
         assert_eq!(
