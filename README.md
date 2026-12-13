@@ -88,7 +88,7 @@ The files:
 | `SNOWFALL_DEFAULT_ON` | `true` starts the site's winter snow on for visitors who haven't chosen; off by default. |
 | `SECRET_KEY_BASE`, `GITHUB_KEY`, `GITHUB_SECRET`, `MYSQL_*` | v1's secrets. |
 | `MADGRADES_DEPLOY_INTERVAL`, `MADGRADES_ROLLOUT_TIMEOUT` | How often the deployer pulls (60 s by default, so a merged pin is live within about a minute), and how long a new container gets to turn healthy. |
-| `MADGRADES_ALERT_URL` | Optional: where the deployer POSTs a message when a deploy fails, when `git pull` or a deploy fails three times in a row (and again once it works), and when the disk drops under 15% free, such as an ntfy.sh topic. |
+| `MADGRADES_ALERT_URL` | Optional: where the deployer POSTs a message when a deploy fails, when `git pull` or a deploy fails three times in a row (and again once it works), when the disk drops under 15% free, and when old images can't be removed after a deploy, such as an ntfy.sh topic. |
 | `*_CPUS`, `*_MEM_LIMIT` | Each service's CPU and memory caps. |
 
 ## Deploying
@@ -245,8 +245,11 @@ it removes them at once and tries again, once.
 `MADGRADES_ALERT_URL` when `git pull` or a deploy fails three times in a
 row (it keeps trying every interval, and says when it works again), and
 when the disk the checkout is on drops under 15% free, checked every
-interval. It keeps no state, so a restart, such as for a new stack-tools
-pin, starts the counts again and alerts again for a disk still under 15%.
+interval. It also alerts when removing old images after a deploy fails,
+such as in a shallow clone, once until a later deploy removes them again,
+since the disk fills while it does. It keeps no state, so a restart, such
+as for a new stack-tools pin, starts the counts again and alerts again for
+a disk still under 15%.
 
 A rollout starts a second container beside the old one, waits until Docker
 reports it healthy (the image's `HEALTHCHECK`), then stops the old one,
