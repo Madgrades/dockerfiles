@@ -20,7 +20,7 @@ RUN apk add --no-cache git \
 FROM base AS build
 RUN cargo build --locked --release
 
-FROM docker:29.10-cli@sha256:eade43d42d61395f3378ab33afb671f8f31cdc1429a525341911346348173c35
+FROM docker:29.10-cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08
 # The versions come with the pinned base image's Alpine release.
 # hadolint ignore=DL3018
 RUN apk add --no-cache ca-certificates curl git iproute2
