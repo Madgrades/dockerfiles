@@ -242,7 +242,7 @@ services:
   elasticsearch:
     <<: *service
     profiles: [v1]
-    image: elasticsearch:8.11.0@sha256:2cadca6c21de5802b085f25532bba11cb893589b64ca8c94d62ac69eec923fad
+    image: elasticsearch:8.19.25@sha256:d609f45c5b8ac4f97090d4029520a256581c8f0b70b6cc28aa82255aa98b9bec
     environment:
       - discovery.type=single-node
       - xpack.security.enabled=false
