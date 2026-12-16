@@ -223,7 +223,7 @@ services:
   database:
     <<: *service
     profiles: [v1]
-    image: mariadb:10.0@sha256:6d782a4be2f66ff527e0243fed2bdc704fd827b8a39503db6e5ed613f0eb0145
+    image: mariadb:10.10@sha256:334b315c10e5d0db1dc2305bfa27f7760335272a157364158dc30b10b70dfa9b
     command: --max_allowed_packet=1G
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-}
