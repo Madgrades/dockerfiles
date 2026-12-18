@@ -15,7 +15,7 @@ services:
     environment:
       MADGRADES_COURSE_DB_RELEASE: db-2026-12-13-2c14fae
   site:
-    image: ghcr.io/madgrades/site-v2:sha-32945c70514ee54a095d938003b5435216dddde9@sha256:dc6d03df4d97ff5fbe69072e6bc0e915de5802419820b451362e92481a8f750a
+    image: ghcr.io/madgrades/site-v2:sha-c599386ff3576d8025ba5651529ebfd508c97bfd@sha256:c8662886667d5aff50cf7bb7157b501a1716f422d21e4dc1758d67d561888a08
     environment:
       MADGRADES_ENV: beta
   # Requires the feature variables in .env and checks the site after each
