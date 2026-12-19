@@ -74,6 +74,8 @@ services:
       # The folder, not the file: a pull replaces the file, and a file mount
       # would keep showing the old one.
       - ./caddy:/etc/caddy:ro
+      # The abuse detector's blocks, which the Caddyfile imports.
+      - blocklist:/blocklist:ro
       - caddy-data:/data
       - caddy-config:/config
     # Keep a CDN connection's congestion window across idle gaps. By default
@@ -191,6 +193,25 @@ services:
       MADGRADES_ALERT_URL: ${MADGRADES_ALERT_URL:-}
     mem_limit: 128m
 
+  # Blocks, for a day, each IPv4 address that api-v2's rate limits kept
+  # refusing for half an hour at 200 or more calls a minute, never
+  # UW-Madison's, our own or verified crawlers' (stack-tools/src/abusers.rs).
+  # It reads api-v2's log through Docker and writes the blocks to the
+  # blocklist volume, which Caddy re-reads by itself.
+  abusers:
+    <<: *service
+    image: ghcr.io/madgrades/stack-tools:sha-d91e9c4c1d1dbfc3f383bec1cc2dcdbc0b20b907@sha256:6fa854ca97a9a3c5f43b59b528f95b773d4a3d8646ba7344e69094251fdfe8cd
+    command: abusers watch
+    working_dir: ${PWD}
+    volumes:
+      # The checkout, for `docker compose logs api-v2`.
+      - .:${PWD}:ro
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      - blocklist:/blocklist
+    environment:
+      MADGRADES_ALERT_URL: ${MADGRADES_ALERT_URL:-}
+    mem_limit: 64m
+
   # Raises the host's initial TCP congestion and receive windows on its
   # default routes, checked every few minutes (stack-tools/src/routes.rs).
   tune-routes:
@@ -282,6 +303,7 @@ services:
     mem_limit: ${SEED_MEM_LIMIT:-1g}
 
 volumes:
+  blocklist:
   caddy-data:
   caddy-config:
   api-v2-data:

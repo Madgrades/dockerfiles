@@ -116,3 +116,63 @@ and it merges itself (README.md, "Continuous deployment").
   UptimeRobot answer fails one check for a minute (src/smoke.rs). The 5xx
   rate needs at least 3 errors, so one error among the first requests
   after a deploy doesn't roll it back.
+
+## Abusive clients are blocked from api-v2's own summaries (2026-12-18)
+
+One cloud address made about 600 api-v2 calls a minute for 14 hours,
+about a fifth of them refused by the rate limits, and never slowed down;
+the production host swapped and every visitor's p95 tripled until it was
+found by hand and listed in `MADGRADES_BLOCKED_IPS`. Now the `abusers`
+service finds such a client and blocks it at Caddy for a day
+(`stack-tools/src/abusers.rs`, README.md "Abusive clients").
+
+- In stack-tools, reading api-v2's log, not in api-v2: the signal is
+  already logged every 10 minutes, so api-v2 doesn't change; the block has
+  to be at Caddy, whose config and volume are here, before a request costs
+  the site or api-v2 anything; api-v2's counts start again with each
+  rollout and each container keeps its own, while the log covers both;
+  and the exemptions and the day's length are operations policy that
+  changes with a merge here, not an api-v2 release through the beta. The
+  cost is depending on the log line's format: `summary.rs`'s tests pin
+  it, and a format change finds no summaries, which blocks nothing and
+  logs a warning.
+- The rule (`rule.rs`), 200 or more calls a minute with 2% or more of
+  them refused, in each of 3 summaries in a row, was replayed over
+  production's five days of summaries: it matches only the client above
+  (4% to 60% refused), 30 minutes in instead of 14 hours. Refusals alone
+  would match short bursts; a rate alone would match busy visitors, who
+  reach about 250 a minute unrefused; the share keeps one refusal in a
+  tight bucket (signing in, MCP) from condemning a busy shared address. A UW-Madison
+  network made 190 to 440 a minute, refused, for half an hour, which is
+  why campus is exempt whatever the rule says.
+- One exact IPv4 address only. api-v2 counts an IPv6 caller as its /56,
+  which may be a whole household or more, and doesn't log the address,
+  so an IPv6 offender is only reported. Never a range.
+- Exempt (`exempt.rs`): UW-Madison's AS59 prefixes, kept in the code with
+  their source; loopback and private ranges, which hold the Docker
+  networks; and the crawlers' published lists. A list that can't be read
+  holds back every block, rather than risk blocking a crawler. The check
+  cookie passes an automatic block at Caddy: our own agents and link
+  checks can be the busiest callers, and the cookie is all Caddy can see
+  of them. Anyone sending it gets past an automatic block, but not past
+  `MADGRADES_BLOCKED_IPS`, which stays the tool for a client that does:
+  a blocked address api-v2 still sees at an offender's rate is reported
+  for that. Matching the cookie against the check key instead would leave
+  agents without the key (which production doesn't set) blockable.
+- Applied through a Caddyfile piece in a volume, imported with a glob:
+  Caddy's `--watch` re-reads imported files (checked with the pinned Caddy
+  2.11), a failed reload keeps the running config, and a glob matching no
+  file is no error, so Caddy starts without it. The piece holds only
+  addresses Rust parsed and is replaced by a rename, so Caddy never reads
+  a half-written one. Why not a `forward_auth` check per request: a hop on
+  every request, and a failure mode on the API's path. Why not the admin
+  API: it is off, and turning it on for this would open more than it needs.
+- Blocks end after 24 hours on their own, twice over: the detector drops
+  them before it reads the log, and each matcher in the piece carries its
+  end, which Caddy checks per request, so a block can't outlive a stopped
+  detector. The state (`state.tsv`, with a lock for the commands run by
+  hand) lives in the volume, so a restart keeps them. Alerts go out only
+  after the state is saved.
+- A crawler list that can't be read is tried again every minute, and the
+  offenders it holds back aren't remembered, so they are decided again
+  once it reads.

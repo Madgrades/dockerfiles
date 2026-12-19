@@ -1,10 +1,12 @@
 //! The tools the Madgrades stack runs in its own containers (compose.yml):
 //! the deployer, which deploys each new commit of the checkout it watches,
 //! the split decider, which picks madgrades.com's variant per request during
-//! the v2 rollout, and the route tuner, which keeps a larger initial TCP window on the host's
-//! default routes. Both drive the `docker` and `ip` commands, so the image
-//! needs nothing else installed on the host.
+//! the v2 rollout, the route tuner, which keeps a larger initial TCP window
+//! on the host's default routes, and the abuse detector, which blocks
+//! clients that ignore api-v2's rate limits. They drive the `docker` and
+//! `ip` commands, so the image needs nothing else installed on the host.
 
+mod abusers;
 mod alert;
 mod checkout;
 mod compose;
@@ -123,6 +125,15 @@ enum Command {
         #[arg(long, default_value = "0.0.0.0:8080")]
         listen: String,
     },
+    /// Block clients that keep calling after api-v2's rate limits refuse
+    /// them, for a day (src/abusers.rs); list and lift the blocks.
+    Abusers {
+        /// The folder with the state and the Caddyfile piece Caddy imports.
+        #[arg(long, env = "MADGRADES_ABUSERS_DIR", default_value = "/blocklist")]
+        dir: PathBuf,
+        #[command(subcommand)]
+        action: abusers::Action,
+    },
     /// Keep the initial congestion and receive windows at WINDOW packets on
     /// the default IPv4 and IPv6 routes, checking every interval, since a
     /// DHCP renewal or router advert brings a route back without them.
@@ -211,6 +222,7 @@ fn run(command: Command) -> anyhow::Result<()> {
             salt,
             listen,
         } => split::server::serve(split::Config::parse(&new_percent, &force, &salt)?, &listen),
+        Command::Abusers { dir, action } => abusers::run(action, dir),
         Command::TuneRoutes {
             window,
             interval,
