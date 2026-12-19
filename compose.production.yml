@@ -14,6 +14,16 @@ services:
     image: ghcr.io/madgrades/site-v2:sha-e98e8238f43e51cfafc4060c9bf1dce7eb92c2d2@sha256:f4e86c396af5a5209654333085539b7e885e15d360d31fa4ad6a20dca93e8c16
     environment:
       MADGRADES_ENV: production
+      # Two Node workers share the port, so a page no longer waits for
+      # another's render on one event loop (madgrades.com#953). Each keeps
+      # its own API cache and has its heap capped at half its share of the
+      # memory limit (madgrades.com v2/src/site/worker-pool.ts).
+      SITE_WORKERS: "2"
+    # One CPU per worker. One worker used about 290 MiB after an hour of
+    # traffic (75 MiB just started), so two and their primary fit in 1 GiB
+    # with room; these win over SITE_CPUS and SITE_MEM_LIMIT in .env.
+    cpus: 2
+    mem_limit: 1g
   # The v2 rollout on madgrades.com: the share of visitors who get the new
   # variant (0 to 100), and ROLLOUT_FORCE: classic to send everyone to the
   # classic one. madgrades.com's docs/DEPLOYMENT.md has the ramp and its
