@@ -200,7 +200,7 @@ services:
   # blocklist volume, which Caddy re-reads by itself.
   abusers:
     <<: *service
-    image: ghcr.io/madgrades/stack-tools:sha-PLACEHOLDER
+    image: ghcr.io/madgrades/stack-tools:sha-d91e9c4c1d1dbfc3f383bec1cc2dcdbc0b20b907@sha256:6fa854ca97a9a3c5f43b59b528f95b773d4a3d8646ba7344e69094251fdfe8cd
     command: abusers watch
     working_dir: ${PWD}
     volumes:
