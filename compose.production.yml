@@ -30,7 +30,7 @@ services:
   # gates. Runs once production's COMPOSE_PROFILES has split.
   split:
     environment:
-      ROLLOUT_NEW_PERCENT: "50"
+      ROLLOUT_NEW_PERCENT: "75"
       ROLLOUT_FORCE: ""
   # Requires the feature variables in .env and checks the site after each
   # deploy (env-schema.txt, stack-tools/src/smoke.rs).
