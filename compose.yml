@@ -67,6 +67,8 @@ services:
       MADGRADES_EDGE_PEERS: ${MADGRADES_EDGE_PEERS:?set in .env}
       MADGRADES_FRONT_PROXIES: ${MADGRADES_FRONT_PROXIES:-}
       MADGRADES_VISITOR_IP_HEADER: ${MADGRADES_VISITOR_IP_HEADER:-CF-Connecting-IP}
+      # None blocked by default: .invalid is never an address.
+      MADGRADES_BLOCKED_IPS: ${MADGRADES_BLOCKED_IPS:-none.invalid}
       MADGRADES_SITE_NOINDEX: ${MADGRADES_SITE_NOINDEX:-false}
     volumes:
       # The folder, not the file: a pull replaces the file, and a file mount
