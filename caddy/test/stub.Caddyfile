@@ -4,6 +4,14 @@
 	admin off
 }
 :{$STUB_PORT} {
-	header Cache-Control "{$STUB_CACHE_CONTROL}"
+	# ?degraded=1 answers as a page missing a section does, and
+	# ?sets-cookie=1 sets a cookie but keeps the shared Cache-Control, so
+	# the tests can check what Caddy does with each.
+	@degraded query degraded=1
+	@not_degraded not query degraded=1
+	header @not_degraded Cache-Control "{$STUB_CACHE_CONTROL}"
+	header @degraded Cache-Control "private, no-store"
+	@sets_cookie query sets-cookie=1
+	header @sets_cookie Set-Cookie "mg_range=5y; Path=/"
 	respond "{$STUB_NAME} {path}"
 }

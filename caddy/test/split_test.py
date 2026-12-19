@@ -41,6 +41,15 @@ NEW_ONLY = [
     "/sitemap.xml",
     "/.well-known/traffic-advice",
 ]
+# The new-only pages Cloudflare may share (the zone's Cache Rule).
+EDGE_SHARED = [
+    "/courses/cs-300/programming-ii",
+    "/courses/cs-300",
+    "/subjects/266/computer-sciences",
+    "/instructors/abc123/jane-doe",
+]
+SHARED = "public, max-age=0, s-maxage=300, stale-while-revalidate=60"
+PRIVATE = "private, max-age=0, stale-while-revalidate=60"
 # Classic's own routes and files.
 CLASSIC_ROUTES = [
     "/",
@@ -270,6 +279,62 @@ class AtTenPercent(unittest.TestCase):
         asset = get("/_astro/page.js")
         self.assertEqual(asset.headers["Cache-Control"], "public, max-age=0, s-maxage=300, stale-while-revalidate=60")
 
+    def test_course_subject_and_instructor_pages_keep_the_sites_caching(self):
+        vid = classic_bucket_visitor()
+        visitors = {
+            "returning": dict(cookie=f"mg_vid={vid}", accept=PAGE),
+            "classic choice": dict(cookie=f"mg_vid={vid}; mg_variant=classic", accept=PAGE),
+            "no id, not a page": dict(),
+            "crawler": dict(accept=PAGE, agent=GOOGLEBOT),
+            "English browser": dict(cookie=f"mg_vid={vid}", accept=PAGE, extra={"Accept-Language": "en-US,en;q=0.9"}),
+        }
+        for who, how in visitors.items():
+            for path in EDGE_SHARED:
+                answer = get(path, **how)
+                self.assertEqual(answer.variant, "new", f"{who} {path}")
+                self.assertEqual(answer.headers["Cache-Control"], SHARED, f"{who} {path}")
+                self.assertNotIn("Cookie", answer.headers.get_all("Vary") or [], f"{who} {path}")
+                self.assertEqual(answer.cookies(), {}, f"{who} {path}")
+
+    def test_pages_that_differ_by_visitor_stay_private(self):
+        vid = classic_bucket_visitor()
+        cases = {
+            "first visit": dict(accept=PAGE),
+            "check cookie": dict(cookie=f"mg_vid={vid}; madgrades_check=x", accept=PAGE),
+            "Chinese cookie": dict(cookie=f"mg_vid={vid}; lang=zh-CN", accept=PAGE),
+            "Spanish cookie": dict(cookie=f"lang=es; mg_vid={vid}", accept=PAGE),
+            "English cookie": dict(cookie=f"mg_vid={vid}; lang=en", accept=PAGE),
+            "timeframe": dict(cookie=f"mg_vid={vid}; mg_range=5y", accept=PAGE),
+            "Labs": dict(cookie=f"mg_vid={vid}; mg_labs=prereqs", accept=PAGE),
+            "owner flags": dict(cookie=f"mg_vid={vid}; mg_flags=x.y", accept=PAGE),
+            "Chinese browser": dict(cookie=f"mg_vid={vid}", accept=PAGE, extra={"Accept-Language": "zh-CN,zh;q=0.9"}),
+            "Spanish browser": dict(cookie=f"mg_vid={vid}", accept=PAGE, extra={"Accept-Language": "es-ES"}),
+            "Chinese second": dict(cookie=f"mg_vid={vid}", accept=PAGE, extra={"Accept-Language": "fr, ZH;q=0.5"}),
+        }
+        for who, how in cases.items():
+            for path in EDGE_SHARED:
+                answer = get(path, **how)
+                self.assertEqual(answer.variant, "new", f"{who} {path}")
+                self.assertEqual(answer.headers["Cache-Control"], PRIVATE, f"{who} {path}")
+                self.assertIn("Cookie", answer.headers.get_all("Vary"), f"{who} {path}")
+        first = get(EDGE_SHARED[0], accept=PAGE)
+        self.assertIn("mg_vid", first.cookies())
+        cookie = f"mg_vid={vid}"
+        for path in [EDGE_SHARED[0] + "?staging=1", EDGE_SHARED[0] + "?sets-cookie=1"]:
+            answer = get(path, cookie=cookie, accept=PAGE)
+            self.assertEqual(answer.headers["Cache-Control"], PRIVATE, path)
+        # Other new-only paths and shared paths stay private.
+        for path in ["/whats-new", "/terms/fall-2024", "/", COURSE_UUID]:
+            answer = get(path, cookie=f"mg_vid={vid}; mg_variant=new", accept=PAGE)
+            self.assertEqual(answer.headers["Cache-Control"], PRIVATE, path)
+
+    def test_no_store_passes_through(self):
+        vid = classic_bucket_visitor()
+        for path in [EDGE_SHARED[0], EDGE_SHARED[1], "/whats-new", "/"]:
+            for cookie in [f"mg_vid={vid}; mg_variant=new", f"mg_vid={vid}; lang=zh-CN"]:
+                answer = get(path + "?degraded=1", cookie=cookie, accept=PAGE)
+                self.assertEqual(answer.headers["Cache-Control"], "private, no-store", f"{cookie} {path}")
+
     def test_a_visitor_cannot_send_the_deciders_answer(self):
         for _ in range(50):
             answer = get("/", accept=PAGE, extra={"X-Rollout-Variant": "new", "X-Rollout-Set-Cookie": "x=1"})
@@ -315,7 +380,9 @@ class Forced(unittest.TestCase):
             self.assertEqual(get("/", accept=PAGE).variant, "classic")
         # Forcing classic is the rollback, so it covers new-only paths too.
         for path in NEW_ONLY:
-            self.assertEqual(get(path, accept=PAGE).variant, "classic", path)
+            answer = get(path, accept=PAGE)
+            self.assertEqual(answer.variant, "classic", path)
+            self.assertIn("private", answer.headers["Cache-Control"], path)
         self.assertEqual(get("/", cookie="mg_variant=new", accept=PAGE).variant, "new")
 
 
