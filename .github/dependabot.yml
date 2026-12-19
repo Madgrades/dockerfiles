@@ -8,11 +8,11 @@ updates:
     schedule:
       interval: daily
     ignore:
-      # Major versions of the databases need a migration plan, not a bump.
+      # v1's database and search index only serve classic, which is being
+      # retired (Madgrades/madgrades.com#957). Any upgrade of either moves
+      # production data and needs a plan, not a bump.
       - dependency-name: mariadb
-        update-types: ["version-update:semver-major"]
       - dependency-name: elasticsearch
-        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker
     directory: /stack-tools
     schedule:
