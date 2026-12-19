@@ -13,6 +13,8 @@ updates:
       # production data and needs a plan, not a bump.
       - dependency-name: mariadb
       - dependency-name: elasticsearch
+      # A new archive reseeds v1's production database on deploy.
+      - dependency-name: madgrades/uw-madison-pdf-archive
   - package-ecosystem: docker
     directory: /stack-tools
     schedule:
