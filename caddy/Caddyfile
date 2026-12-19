@@ -252,10 +252,45 @@ http://{$MADGRADES_SPLIT_HOST} {
 			lb_try_interval 100ms
 		}
 
-		# These responses depend on the visitor's cookies: never shared by a
-		# cache. Cloudflare doesn't cache HTML on this host, and won't cache
-		# a private response if a rule ever makes it eligible.
-		header @asked {
+		# Course, subject and instructor pages go to new whatever the
+		# visitor's variant (reason v2_only), so the page doesn't depend on
+		# the rollout's cookies and keeps the site's own Cache-Control, which
+		# lets Cloudflare share English pages (the zone's Cache Rule for this
+		# host). Kept out: answers that set the visitor id cookie, and
+		# requests whose cookies, language or query change the page or must
+		# see it fresh: the check cookie, the language, timeframe, Labs and
+		# owner flag cookies, a Spanish or Chinese Accept-Language, and
+		# ?variant= or ?staging=. The site makes the language, timeframe
+		# and flag pages no-store itself; the Cache Rule skips the same
+		# requests, so none of them gets a shared copy either. A cached page
+		# outlives ROLLOUT_FORCE=classic by up to 6 minutes (s-maxage and
+		# stale-while-revalidate), and a visitor whose first page is a
+		# cached one gets their visitor id on a later page.
+		@edge_shared {
+			header X-Rollout-Reason v2_only
+			path /courses/* /subjects/* /instructors/*
+			not header X-Rollout-Set-Cookie *
+			not header_regexp edge_cookie Cookie `(^|;\s*)(madgrades_check|lang|mg_range|mg_labs|mg_flags)=`
+			not header_regexp edge_lang Accept-Language `(?i)(zh|es)`
+			not query variant=*
+			not query staging=*
+		}
+		vars @edge_shared edge_shared yes
+
+		# Every other answer depends on the visitor's cookies: never shared
+		# by a cache, and Cloudflare won't cache a private response.
+		@private {
+			not path /_astro/* /og/* /sources/* /suggest/* /subject-names/* /search-examples/* /shortlist/courses /assets/*
+			not vars edge_shared yes
+		}
+		header @private {
+			+Vary Cookie
+			>Cache-Control public private
+			>Cache-Control "s-maxage=[0-9]+, *" ""
+		}
+		# A shared page that sets a cookie anyway is kept private too.
+		header @edge_shared {
+			match header Set-Cookie *
 			+Vary Cookie
 			>Cache-Control public private
 			>Cache-Control "s-maxage=[0-9]+, *" ""
@@ -275,6 +310,10 @@ http://{$MADGRADES_SPLIT_HOST} {
 
 	# The split service or the new variant didn't answer: classic.
 	handle_errors 502 503 504 {
+		# The route's headers don't apply here, and the Cache Rule makes
+		# course pages eligible: classic's fallback is never shared.
+		header Cache-Control "private, no-store"
+		header Vary Cookie
 		header X-Madgrades-Variant classic
 		invoke classic
 	}
