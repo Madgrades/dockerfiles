@@ -11,7 +11,7 @@ services:
       MADGRADES_COURSE_DB_RELEASE: db-2026-12-13-2c14fae
   # Runs only once production's COMPOSE_PROFILES has site.
   site:
-    image: ghcr.io/madgrades/site-v2:sha-eafcd20879147e5a7078a6cadce49f7156b8aaed@sha256:6c8a15c79db6f2abbc015a5896c38f674cbcfb52efb9b012e67bc1200e7508d0
+    image: ghcr.io/madgrades/site-v2:sha-d02667adf33c048a8d4d4db017a4a0aac9b2ba0e@sha256:5e958935e022ae1af098fe05baffd36060cd71af0a6506bcd093923c8a22254d
     environment:
       MADGRADES_ENV: production
       # Two Node workers share the port, so a page no longer waits for
