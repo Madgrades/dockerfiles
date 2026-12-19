@@ -16,6 +16,38 @@
 	}
 }
 
+# Answers 403, with where to get the data instead, to visitors that kept
+# going after the rate limits turned them away. vars.visitor_ip must hold
+# the visitor's address, as the CDN reports it. Two lists, each of exact
+# addresses:
+#
+# - MADGRADES_BLOCKED_IPS in .env, separated by spaces, changed by hand
+#   (a change needs Caddy recreated).
+# - The abuse detector's blocks, a day each (stack-tools/src/abusers.rs),
+#   which it writes to /blocklist/auto-blocked.caddy as a matcher that sets
+#   vars.auto_blocked. --watch re-reads imported files too, so a block
+#   applies within seconds; the import is a glob, so Caddy starts without
+#   the file. A request with the check cookie (our own agents and checks;
+#   its value is never read) passes an automatic block, never a manual
+#   one.
+#
+# no-store, so the CDN never serves the 403 to anyone else.
+(refuse_blocked) {
+	@blocked vars {vars.visitor_ip} {$MADGRADES_BLOCKED_IPS:none.invalid}
+	vars @blocked refused yes
+	import /blocklist/*.caddy
+	@auto_refused {
+		vars auto_blocked yes
+		not header_regexp auto_check Cookie `(^|;\s*)madgrades_check=[^;\s]`
+	}
+	vars @auto_refused refused yes
+	@refused vars refused yes
+	header @refused Content-Type "text/plain; charset=utf-8"
+	header @refused Cache-Control no-store
+	respond @refused "You're sending too many requests, so this address is blocked for now. All of Madgrades' data is free in bulk: https://github.com/Madgrades/madgrades-course-data, and there's a public API at https://api.madgrades.com. Please use those instead of scraping the site.
+" 403
+}
+
 # Serves a request only from the CDN, whose ranges are MADGRADES_EDGE_PEERS,
 # or from inside this container, for checks. Only then is the visitor's
 # address header the CDN's, so only then is it passed on as the
@@ -31,9 +63,8 @@
 	@edge client_ip {$MADGRADES_EDGE_PEERS}
 	@local remote_ip 127.0.0.0/8 ::1
 	handle @edge {
-		# Visitors blocked for ignoring the rate limits (MADGRADES_BLOCKED_IPS).
-		@blocked vars {http.request.header.{$MADGRADES_VISITOR_IP_HEADER}} {$MADGRADES_BLOCKED_IPS:none.invalid}
-		respond @blocked 403
+		vars visitor_ip {http.request.header.{$MADGRADES_VISITOR_IP_HEADER}}
+		import refuse_blocked
 		reverse_proxy {args[0]} {
 			header_up X-Forwarded-For {http.request.header.{$MADGRADES_VISITOR_IP_HEADER}}
 			# The scheme the visitor used, as the CDN reported it, so the
@@ -198,12 +229,9 @@ http://{$MADGRADES_SPLIT_HOST} {
 		@edge client_ip {$MADGRADES_EDGE_PEERS}
 		vars @edge visitor_ip {http.request.header.{$MADGRADES_VISITOR_IP_HEADER}}
 
-		# Addresses that kept going after the rate limits turned them away
-		# get 403 here, before they cost the split service or a site
-		# anything. MADGRADES_BLOCKED_IPS in .env lists them, separated by
-		# spaces; each matches one exact address, as the CDN reports it.
-		@blocked vars {vars.visitor_ip} {$MADGRADES_BLOCKED_IPS:none.invalid}
-		respond @blocked 403
+		# Blocked addresses get 403 here, before they cost the split
+		# service or a site anything.
+		import refuse_blocked
 
 		# Paths only one variant has (its scripts, images, JSON) go there
 		# without asking, so a request without cookies never gets the other

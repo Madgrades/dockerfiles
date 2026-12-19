@@ -37,6 +37,7 @@ docker compose up -d
 | `caddy` | always | The front door. Serves the host names in `.env` over HTTP (TLS ends at the CDN in front), refuses peers outside `MADGRADES_EDGE_PEERS` with 403, and passes the visitor's address from `MADGRADES_VISITOR_IP_HEADER` on as `X-Forwarded-For`. Reloads `caddy/Caddyfile` by itself when it changes. |
 | `api-v2` | always | The v2 API, with `api-v2/public.textproto` (public API, sign-in, `/v1` forwarded to `api`) or `api-v2/internal.textproto` (only the site calls it). |
 | `deployer` | always | Deploys each new commit of the checkout (below). |
+| `abusers` | always | Blocks clients that ignore api-v2's rate limits for a day ("Abusive clients", below). |
 | `site` | `site` | site-v2, calling api-v2. |
 | `split` | `split` | During the v2 rollout: decides for Caddy whether each request to `MADGRADES_SPLIT_HOST` gets classic (v1, from `MADGRADES_V1_ORIGIN`) or new (the site); paths only new has get new whatever the variant. Its settings, `ROLLOUT_NEW_PERCENT` and `ROLLOUT_FORCE`, are pinned in `compose.production.yml`. |
 | `api`, `database`, `elasticsearch` | `v1` | The Rails v1 API and its databases. |
@@ -77,7 +78,7 @@ The files:
 | `MADGRADES_SITE_NOINDEX` | `true` asks search engines not to index the site. |
 | `MADGRADES_EDGE_PEERS` | The CDN's ranges; every other peer gets 403. `0.0.0.0/0 ::/0` turns the check off. |
 | `MADGRADES_VISITOR_IP_HEADER` | The CDN's header with the visitor's address. |
-| `MADGRADES_BLOCKED_IPS` | Visitor addresses Caddy answers with 403, space separated: clients that keep going after the rate limits turn them away. Each must match the CDN's header exactly (IPv6 in lowercase, compressed form, as the logs show it; no ranges). Empty blocks none. A change takes effect only when Caddy is recreated: `docker compose up -d caddy`. |
+| `MADGRADES_BLOCKED_IPS` | Visitor addresses Caddy answers with 403, space separated: clients that keep going after the rate limits turn them away. Each must match the CDN's header exactly (IPv6 in lowercase, compressed form, as the logs show it; no ranges). Empty blocks none. A change takes effect only when Caddy is recreated: `docker compose up -d caddy`. The abuse detector's blocks (below) need neither. |
 | `MADGRADES_HTTP_PORT` | The port Caddy publishes as the front door. |
 | `MADGRADES_EDGE_NETWORK`, `MADGRADES_EDGE_ALIAS`, `MADGRADES_FRONT_PROXIES` | Behind another reverse proxy: its network, Caddy's name there, and that network's subnet. |
 | `MADGRADES_API_V2_CONFIG` | `public` or `internal`. |
@@ -310,6 +311,42 @@ state: an unchanged service is left alone.
   understated, since its single-page app answers 200 for any path.
 - Don't change an image by hand: the deployer goes back to the pin. Pin it
   instead.
+
+## Abusive clients
+
+A client that keeps calling after api-v2's rate limits refuse it slows the
+site for everyone, so the `abusers` service blocks it at Caddy for 24
+hours (`stack-tools/src/abusers.rs`, docs/DECISIONS.md).
+
+- **The rule.** api-v2 logs each of its busiest callers' calls every 10
+  minutes (`call rate caller=...`). An IPv4 address that, in each of the
+  latest 3 summaries in a row, had calls refused and made 200 or more
+  calls a minute (over all of its buckets) is blocked. The busiest
+  ordinary visitors reach about 250 a minute without being refused.
+- **Never blocked**, only logged and reported: IPv6 callers, which api-v2
+  counts as a /56 that may be many people; UW-Madison's networks (its
+  AS59 prefixes, listed with their source in
+  `stack-tools/src/abusers/exempt.rs`); loopback, private and Docker
+  networks; and the crawlers Google, Bing, Apple and DuckDuckGo publish
+  lists of (read daily; while one can't be read, nothing is blocked). Our
+  own agents and checks send the check cookie, which passes an automatic
+  block (never a block in `MADGRADES_BLOCKED_IPS`).
+- **Applying it.** The detector writes the blocks to
+  `auto-blocked.caddy` in the `blocklist` volume, which the Caddyfile
+  imports; Caddy's `--watch` re-reads imported files, so a block applies
+  within seconds, with nothing restarted. A blocked visitor gets a 403
+  saying where the bulk data and the API are.
+- **Expiry.** Each block ends after 24 hours. An address that keeps going
+  after that is blocked again half an hour later.
+- **Seeing them.** Each block, each offender not blocked and why, and each
+  block's end go to `docker compose logs abusers`, to `history.log` in the
+  volume, and to `MADGRADES_ALERT_URL`. The current ones:
+  `docker compose exec abusers madgrades-stack abusers list`.
+- **Lifting one:** `docker compose exec abusers madgrades-stack abusers
+  release <address>` (or `--all`). The summaries from before stop
+  counting for it. Block one by hand for a day, without recreating
+  Caddy: `... abusers block <address> --reason "..."`. What the detector
+  would do now, changing nothing: `... abusers watch --once --dry-run`.
 
 ## Our own traffic
 

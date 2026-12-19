@@ -1,6 +1,7 @@
-# The stack's own tools, madgrades-stack (src/main.rs): the deployer and the
-# route tuner. Its runtime has the Docker CLI with the compose plugin, git,
-# iproute2 and curl (failed deploys' alerts), the commands they drive.
+# The stack's own tools, madgrades-stack (src/main.rs): the deployer, the
+# route tuner, the split decider and the abuse detector. Its runtime has the
+# Docker CLI with the compose plugin, git, iproute2 and curl (alerts and the
+# crawlers' address lists), the commands they drive.
 
 FROM rust:1.100.1-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS base
 WORKDIR /src

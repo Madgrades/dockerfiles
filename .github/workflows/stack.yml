@@ -181,3 +181,10 @@ jobs:
         env:
           SPLIT_IMAGE: ghcr.io/madgrades/stack-tools:sha-${{ github.event.pull_request.head.sha || github.sha }}
         run: caddy/test/moved_test.py
+      # The 403 for listed and automatically blocked visitors, on the API
+      # host and the split, made with the abuse detector's own command.
+      - name: Test blocked visitors
+        if: env.SKIP != 'true'
+        env:
+          SPLIT_IMAGE: ghcr.io/madgrades/stack-tools:sha-${{ github.event.pull_request.head.sha || github.sha }}
+        run: caddy/test/blocked_test.py

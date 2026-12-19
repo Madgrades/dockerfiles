@@ -17,6 +17,9 @@ pub const STUCK: &str = "Madgrades deployer stuck";
 pub const LOW_DISK: &str = "Madgrades deployer: disk nearly full";
 pub const PRUNE_FAILED: &str = "Madgrades deployer: old images not removed";
 pub const RECOVERED: &str = "Madgrades deployer recovered";
+pub const ABUSER_BLOCKED: &str = "Madgrades: abusive client blocked for a day";
+pub const ABUSER_NOT_BLOCKED: &str = "Madgrades: abusive client not blocked";
+pub const ABUSERS_STUCK: &str = "Madgrades abuse detector failing";
 
 /// Sends `message` under `title`, as [`send`] does.
 pub fn send_titled(url: Option<&str>, title: &str, message: &str) {

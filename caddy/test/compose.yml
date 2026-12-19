@@ -1,6 +1,8 @@
 # The madgrades.com split (../Caddyfile) with stand-ins for both variants,
-# for split_test.py, and a site host sent to it, as the beta is, for
-# moved_test.py. SPLIT_IMAGE is the stack-tools image under test.
+# for split_test.py, a site host sent to it, as the beta is, for
+# moved_test.py, and an API host, for blocked_test.py, which also runs the
+# abuse detector's commands (the tools profile). SPLIT_IMAGE is the
+# stack-tools image under test.
 name: split-test
 
 x-caddy: &caddy
@@ -9,11 +11,13 @@ x-caddy: &caddy
 services:
   caddy:
     <<: *caddy
-    command: caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    # --watch, as in production, so the detector's blocks apply without a
+    # restart.
+    command: caddy run --config /etc/caddy/Caddyfile --adapter caddyfile --watch
     ports:
       - "127.0.0.1:${SPLIT_TEST_PORT:-18380}:80"
     environment:
-      MADGRADES_API_HOST: api.invalid
+      MADGRADES_API_HOST: api.test
       MADGRADES_SITE_HOST: beta.test
       MADGRADES_SITE_MOVED_TO: ${SITE_MOVED_TO-https://madgrades.test}
       MADGRADES_SPLIT_HOST: madgrades.test
@@ -27,6 +31,12 @@ services:
       MADGRADES_SITE_NOINDEX: "false"
     volumes:
       - ..:/etc/caddy:ro
+      - blocklist:/blocklist:ro
+  abusers:
+    image: ${SPLIT_IMAGE:?the stack-tools image to test}
+    profiles: [tools]
+    volumes:
+      - blocklist:/blocklist
   split:
     image: ${SPLIT_IMAGE:?the stack-tools image to test}
     command: split
@@ -42,6 +52,14 @@ services:
       STUB_CACHE_CONTROL: public, max-age=0, s-maxage=300, stale-while-revalidate=60
     volumes:
       - ./stub.Caddyfile:/etc/caddy/Caddyfile:ro
+  api-v2:
+    <<: *caddy
+    environment:
+      STUB_NAME: api
+      STUB_PORT: "8080"
+      STUB_CACHE_CONTROL: public, max-age=60
+    volumes:
+      - ./stub.Caddyfile:/etc/caddy/Caddyfile:ro
   classic:
     <<: *caddy
     environment:
@@ -50,3 +68,6 @@ services:
       STUB_CACHE_CONTROL: public, max-age=0, must-revalidate
     volumes:
       - ./stub.Caddyfile:/etc/caddy/Caddyfile:ro
+
+volumes:
+  blocklist:
