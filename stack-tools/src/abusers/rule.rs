@@ -4,12 +4,12 @@
 //! decisions.
 //!
 //! A network is an offender when, in each of the latest [`WINDOWS`]
-//! summaries in a row, api-v2 refused at least one of its calls and it
-//! made at least [`MIN_PER_MINUTE`] calls a minute. The busiest ordinary
+//! summaries in a row, it made at least [`MIN_PER_MINUTE`] calls a minute
+//! and api-v2 refused at least [`MIN_REFUSED_SHARE`] of them. The busiest ordinary
 //! visitors reach about 250 a minute without being refused, and a campus
 //! network reached 190 to 440 a minute with refusals for half an hour; the
 //! client this was built for made 400 to 670 a minute, with refusals, for
-//! 14 hours.
+//! 14 hours, 4% to 60% of them refused in each summary.
 
 use std::{fmt::Write, net::Ipv4Addr};
 
@@ -24,11 +24,17 @@ use super::{
 pub const WINDOWS: usize = 3;
 /// The fewest calls a minute, over all of a network's buckets, in each.
 pub const MIN_PER_MINUTE: f64 = 200.0;
+/// The smallest share of those calls refused, in each, so one refusal in a
+/// tight bucket (signing in, MCP) doesn't make a busy shared address an
+/// offender.
+pub const MIN_REFUSED_SHARE: f64 = 0.02;
 /// The latest summary must be at most this old, and each one at most this
 /// long after the one before (a rollout's new api-v2 logs its first summary
 /// ten minutes after it starts), so the summaries are the latest and in a
 /// row.
 pub const MAX_GAP_SECONDS: i64 = 15 * 60;
+/// How long each summary covers (api-v2's SUMMARY_INTERVAL).
+pub const SUMMARY_SECONDS: i64 = 10 * 60;
 /// How far back the log is read: enough for [`WINDOWS`] summaries.
 pub const LOOKBACK_MINUTES: u32 = 35;
 
@@ -43,8 +49,9 @@ impl Offender {
     /// Its summaries, for the log: `<time> <calls>/min <refused> refused`.
     pub fn evidence(&self) -> String {
         let mut text = format!(
-            "{} summaries in a row at {MIN_PER_MINUTE} or more calls a minute, with calls refused:",
-            self.windows.len()
+            "{} summaries in a row at {MIN_PER_MINUTE} or more calls a minute, {}% or more refused:",
+            self.windows.len(),
+            MIN_REFUSED_SHARE * 100.0
         );
         for (at, calls) in &self.windows {
             let _ = write!(
@@ -93,7 +100,7 @@ pub fn offenders(
             .iter()
             .map(|summary| {
                 let calls = summary.networks.get(network)?;
-                let refused = calls.rejected > 0 && calls.per_minute >= MIN_PER_MINUTE;
+                let refused = calls.per_minute >= MIN_PER_MINUTE && refused_enough(calls);
                 (refused && summary.at > after).then_some((summary.at, *calls))
             })
             .collect();
@@ -105,6 +112,20 @@ pub fn offenders(
         }
     }
     found
+}
+
+/// Whether at least [`MIN_REFUSED_SHARE`] of `calls` were refused (and
+/// at least one).
+fn refused_enough(calls: &Calls) -> bool {
+    #[expect(clippy::cast_precision_loss, reason = "a share, far below 2^52 calls")]
+    let (rejected, total) = (calls.rejected as f64, calls.total as f64);
+    calls.rejected > 0 && rejected >= MIN_REFUSED_SHARE * total
+}
+
+/// Whether `calls` are an offender's rate, refusals aside: a blocked
+/// address still showing it got past the block.
+pub fn busy(calls: &Calls) -> bool {
+    calls.per_minute >= MIN_PER_MINUTE
 }
 
 /// What to do about an offender.
@@ -145,7 +166,7 @@ mod tests {
 
     fn calls(per_minute: f64, rejected: u64) -> Calls {
         Calls {
-            total: 10,
+            total: 1000,
             rejected,
             per_minute,
         }
@@ -216,8 +237,8 @@ mod tests {
 
     #[test]
     fn a_slow_caller_refused_now_and_then_is_no_offender() {
-        let slow = ("192.0.2.1", calls(MIN_PER_MINUTE - 0.1, 50));
-        let hot = ("192.0.2.1", calls(MIN_PER_MINUTE, 1));
+        let slow = ("192.0.2.1", calls(MIN_PER_MINUTE - 0.1, 500));
+        let hot = ("192.0.2.1", calls(MIN_PER_MINUTE, 500));
         assert_eq!(
             found(&summaries(&[&[slow], &[slow], &[slow]])),
             Vec::<String>::new()
@@ -227,6 +248,20 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(found(&summaries(&[&[hot], &[hot], &[hot]])), ["192.0.2.1"]);
+    }
+
+    #[test]
+    fn a_few_refusals_among_many_calls_are_not_enough() {
+        let few = ("192.0.2.1", calls(500.0, 19));
+        let enough = ("192.0.2.1", calls(500.0, 20));
+        assert_eq!(
+            found(&summaries(&[&[few], &[enough], &[enough]])),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            found(&summaries(&[&[enough], &[enough], &[enough]])),
+            ["192.0.2.1"]
+        );
     }
 
     #[test]

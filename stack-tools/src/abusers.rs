@@ -33,7 +33,7 @@ use clap::Subcommand;
 use crate::{alert, compose::Compose};
 use exempt::Crawlers;
 use rule::Decision;
-use state::{Entry, Store};
+use state::{Entry, State, Store};
 use summary::Network;
 
 #[derive(Subcommand)]
@@ -47,7 +47,8 @@ pub enum Action {
         /// Read once and exit.
         #[arg(long)]
         once: bool,
-        /// Only print what it would do; change nothing, alert nobody.
+        /// Only print what it would do: block nothing, alert nobody. It
+        /// still saves the crawlers' lists it reads.
         #[arg(long)]
         dry_run: bool,
         /// Where to POST a message about each block and each offender that
@@ -57,10 +58,14 @@ pub enum Action {
     },
     /// List the current blocks and reports, with when each ends and why.
     List,
-    /// Block an IPv4 address for a day, as the watcher does; UW-Madison's
-    /// and local addresses are refused.
+    /// Block an IPv4 address for a day without recreating Caddy.
+    /// UW-Madison's and local addresses are refused; the crawlers' lists
+    /// aren't checked.
     Block {
         address: Ipv4Addr,
+        /// How long the block lasts.
+        #[arg(long, default_value_t = state::BLOCK_SECONDS)]
+        seconds: i64,
         #[arg(long, default_value = "blocked by hand")]
         reason: String,
     },
@@ -100,7 +105,11 @@ pub fn run(action: Action, dir: PathBuf) -> anyhow::Result<()> {
             )
         }
         Action::List => list(&store),
-        Action::Block { address, reason } => block_by_hand(&store, address, &reason),
+        Action::Block {
+            address,
+            seconds,
+            reason,
+        } => block_by_hand(&store, address, seconds, &reason),
         Action::Release { addresses, all } => release(&store, &addresses, all),
     }
 }
@@ -127,7 +136,7 @@ fn watch(
             crawlers = Crawlers::load(store.dir());
             crawlers_read = Instant::now();
         }
-        match tick(compose, store, &crawlers, dry_run, alert_url) {
+        match tick(compose, store, &mut crawlers, dry_run, alert_url) {
             Ok(()) => failures = 0,
             Err(error) if once => return Err(error),
             Err(error) => {
@@ -152,15 +161,43 @@ fn watch(
     }
 }
 
-/// Reads the log once, ends the blocks and reports that are over, and acts
-/// on each new offender.
+/// What one tick did: a line for the log and history, and the title of
+/// the alert it gets, if any.
+struct Event {
+    alert: Option<&'static str>,
+    line: String,
+}
+
+/// Ends the blocks and reports that are over, then reads the log once and
+/// acts on each new offender, and on any blocked address still calling.
 fn tick(
     compose: &Compose,
     store: &Store,
-    crawlers: &Crawlers,
+    crawlers: &mut Crawlers,
     dry_run: bool,
     alert_url: Option<&str>,
 ) -> anyhow::Result<()> {
+    let now = clock::now();
+    let report = |events: Vec<Event>| {
+        for event in events {
+            if dry_run {
+                eprintln!("dry run: {}", event.line);
+                continue;
+            }
+            store.record(now, &event.line);
+            if let Some(title) = event.alert {
+                alert::send_titled(alert_url, title, &event.line);
+            }
+        }
+    };
+
+    // First, and saved on its own, so blocks end on time even when the log
+    // can't be read (Caddy also checks each block's end itself).
+    report(expire(store, now, dry_run)?);
+
+    if crawlers.missing() {
+        crawlers.load_missing(store.dir());
+    }
     let since = format!("{}m", rule::LOOKBACK_MINUTES);
     let log = compose.output(["logs", "--no-color", "--since", &since, "api-v2"])?;
     let summaries = summary::parse(&log);
@@ -172,32 +209,104 @@ fn tick(
             rule::LOOKBACK_MINUTES
         );
     }
-    let now = clock::now();
+
     let mut locked = store.lock()?;
-    let record = |line: &str| {
-        if dry_run {
-            eprintln!("dry run: {line}");
-        } else {
-            store.record(now, line);
-        }
-    };
+
+    let mut events = past_block(&mut locked.state, &summaries, now);
+    events.extend(act_on_offenders(
+        &mut locked.state,
+        &summaries,
+        crawlers,
+        now,
+    ));
+    // Saved before anything is reported, so an alert never names a block
+    // that wasn't made.
+    if !dry_run {
+        locked.save()?;
+    }
+    drop(locked);
+    report(events);
+    Ok(())
+}
+
+/// Drops the blocks and reports that are over, and saves that at once.
+fn expire(store: &Store, now: i64, dry_run: bool) -> anyhow::Result<Vec<Event>> {
+    let mut events = Vec::new();
+    let mut locked = store.lock()?;
     for ended in locked.state.expire(now) {
-        match ended {
-            Entry::Block { address, .. } => {
-                record(&format!("unblocked {address}: its day is over"));
-            }
-            Entry::Report { network, .. } => record(&format!("report on {network} is over")),
-            Entry::Release { .. } => {}
+        let line = match ended {
+            Entry::Block { address, .. } => format!("unblocked {address}: its day is over"),
+            Entry::Report { network, .. } => format!("report on {network} is over"),
+            Entry::Release { .. } => continue,
+        };
+        events.push(Event { alert: None, line });
+    }
+    if !dry_run && !events.is_empty() {
+        locked.save()?;
+    }
+    Ok(events)
+}
+
+/// Reports, once a day, each blocked address that api-v2 still saw at an
+/// offender's rate over a whole summary since its block. Caddy answers it
+/// 403, so api-v2 sees it only if it got past the block, such as with the
+/// check cookie, which passes an automatic block.
+fn past_block(state: &mut State, summaries: &[summary::Summary], now: i64) -> Vec<Event> {
+    let mut events = Vec::new();
+    let Some(last) = summaries.last() else {
+        return events;
+    };
+    if now - last.at > rule::MAX_GAP_SECONDS {
+        return events;
+    }
+    for address in state.blocked() {
+        let network = Network::V4(address);
+        let whole_window_blocked = state
+            .blocked_since(address)
+            .is_some_and(|since| since < last.at - rule::SUMMARY_SECONDS);
+        if let Some(calls) = last.networks.get(&network)
+            && whole_window_blocked
+            && rule::busy(calls)
+            && !state.reported(&network)
+        {
+            let line = format!(
+                "{address} is blocked but still made {:.1} calls a minute through api-v2 up to \
+                 {}: it gets past the automatic block, likely with the check cookie. Add it to \
+                 MADGRADES_BLOCKED_IPS, which nothing gets past",
+                calls.per_minute,
+                clock::format_utc(last.at)
+            );
+            state.entries.push(Entry::Report {
+                network,
+                since: now,
+                until: now + state::BLOCK_SECONDS,
+                reason: line.clone(),
+            });
+            events.push(Event {
+                alert: Some(alert::ABUSER_PAST_BLOCK),
+                line,
+            });
         }
     }
-    let offenders = rule::offenders(&summaries, now, |network| locked.state.released_at(network));
+    events
+}
+
+/// Blocks or reports each new offender in `summaries`.
+fn act_on_offenders(
+    state: &mut State,
+    summaries: &[summary::Summary],
+    crawlers: &Crawlers,
+    now: i64,
+) -> Vec<Event> {
+    let mut events = Vec::new();
+    let until = now + state::BLOCK_SECONDS;
+    let offenders = rule::offenders(summaries, now, |network| state.released_at(network));
     for offender in offenders {
         let network = offender.network;
-        if locked.state.handled(&network) {
+        if state.handled(&network) {
             continue;
         }
         let evidence = offender.evidence();
-        let until = now + state::BLOCK_SECONDS;
         let (entry, title, line) = match rule::decide(&network, crawlers) {
             Decision::Block(address) => (
                 Entry::Block {
@@ -226,6 +335,14 @@ fn tick(
                      MADGRADES_BLOCKED_IPS by hand if it must be: {evidence}"
                 ),
             ),
+            // Not remembered: it is decided again once the lists are read.
+            Decision::Exempt(exemption @ exempt::Exemption::CrawlersUnknown(_)) => {
+                events.push(Event {
+                    alert: None,
+                    line: format!("not blocking {network} yet, {exemption}: {evidence}"),
+                });
+                continue;
+            }
             Decision::Exempt(exemption) => (
                 Entry::Report {
                     network,
@@ -237,14 +354,13 @@ fn tick(
                 format!("would block {network}, but it is exempt as {exemption}: {evidence}"),
             ),
         };
-        record(&line);
-        alert::send_titled(alert_url, title, &line);
-        locked.state.entries.push(entry);
+        state.entries.push(entry);
+        events.push(Event {
+            alert: Some(title),
+            line,
+        });
     }
-    if !dry_run {
-        locked.save()?;
-    }
-    Ok(())
+    events
 }
 
 fn list(store: &Store) -> anyhow::Result<()> {
@@ -291,7 +407,12 @@ fn list(store: &Store) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn block_by_hand(store: &Store, address: Ipv4Addr, reason: &str) -> anyhow::Result<()> {
+fn block_by_hand(
+    store: &Store,
+    address: Ipv4Addr,
+    seconds: i64,
+    reason: &str,
+) -> anyhow::Result<()> {
     let network = Network::V4(address);
     if let Decision::Exempt(exemption) = rule::decide(&network, &Crawlers::default()) {
         bail!(
@@ -303,7 +424,10 @@ fn block_by_hand(store: &Store, address: Ipv4Addr, reason: &str) -> anyhow::Resu
     if locked.state.blocked().contains(&address) {
         bail!("{address} is already blocked");
     }
-    let until = now + state::BLOCK_SECONDS;
+    if seconds <= 0 {
+        bail!("--seconds must be positive");
+    }
+    let until = now + seconds;
     locked.state.entries.push(Entry::Block {
         address,
         since: now,
@@ -344,4 +468,102 @@ fn release(store: &Store, addresses: &[Ipv4Addr], all: bool) -> anyhow::Result<(
         store.record(now, &format!("released {address} by hand"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use summary::{Calls, Summary};
+
+    const NOW: i64 = 1_797_600_909;
+
+    fn summaries(network: &str, per_minute: f64, rejected: u64) -> Vec<Summary> {
+        (0..3)
+            .map(|index| Summary {
+                at: NOW - 30 - (2 - index) * rule::SUMMARY_SECONDS,
+                networks: BTreeMap::from([(
+                    Network::parse(network).unwrap(),
+                    Calls {
+                        total: 5000,
+                        rejected,
+                        per_minute,
+                    },
+                )]),
+            })
+            .collect()
+    }
+
+    fn crawlers() -> Crawlers {
+        Crawlers::known(vec![(
+            "Googlebot",
+            Some(vec![prefix::Prefix::parse("192.0.2.128/25").unwrap()]),
+        )])
+    }
+
+    #[test]
+    fn blocks_an_offender_once_and_alerts() {
+        let mut state = State::default();
+        let s = summaries("192.0.2.1", 500.0, 600);
+        let events = act_on_offenders(&mut state, &s, &crawlers(), NOW);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].alert, Some(alert::ABUSER_BLOCKED));
+        assert!(state.blocked().contains(&"192.0.2.1".parse().unwrap()));
+        assert!(act_on_offenders(&mut state, &s, &crawlers(), NOW + 60).is_empty());
+    }
+
+    #[test]
+    fn reports_exempt_and_ipv6_offenders_without_blocking() {
+        for network in ["128.104.0.9", "192.0.2.200", "2001:db8:1200::/56"] {
+            let mut state = State::default();
+            let events = act_on_offenders(
+                &mut state,
+                &summaries(network, 500.0, 600),
+                &crawlers(),
+                NOW,
+            );
+            assert_eq!(events.len(), 1, "{network}");
+            assert_eq!(
+                events[0].alert,
+                Some(alert::ABUSER_NOT_BLOCKED),
+                "{network}"
+            );
+            assert!(state.blocked().is_empty(), "{network}");
+            assert!(
+                state.reported(&Network::parse(network).unwrap()),
+                "{network}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unread_crawler_list_holds_back_without_remembering() {
+        let mut state = State::default();
+        let unread = Crawlers::known(vec![("Googlebot", None)]);
+        let s = summaries("192.0.2.1", 500.0, 600);
+        let events = act_on_offenders(&mut state, &s, &unread, NOW);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].alert, None);
+        assert_eq!(state, State::default());
+    }
+
+    #[test]
+    fn reports_a_blocked_address_api_v2_still_sees() {
+        let mut state = State::default();
+        let s = summaries("192.0.2.1", 500.0, 600);
+        act_on_offenders(&mut state, &s, &crawlers(), NOW - 2 * rule::SUMMARY_SECONDS);
+        let events = past_block(&mut state, &s, NOW);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].alert, Some(alert::ABUSER_PAST_BLOCK));
+        assert!(past_block(&mut state, &s, NOW + 60).is_empty());
+    }
+
+    #[test]
+    fn a_block_newer_than_the_summary_is_not_reported_as_passed() {
+        let mut state = State::default();
+        let s = summaries("192.0.2.1", 500.0, 600);
+        act_on_offenders(&mut state, &s, &crawlers(), NOW);
+        assert!(past_block(&mut state, &s, NOW).is_empty());
+    }
 }

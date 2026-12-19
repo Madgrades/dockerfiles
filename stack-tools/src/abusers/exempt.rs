@@ -130,6 +130,24 @@ impl Crawlers {
     }
 }
 
+impl Crawlers {
+    /// Whether a list hasn't been read yet.
+    pub fn missing(&self) -> bool {
+        self.lists.iter().any(|(_, list)| list.is_none())
+    }
+
+    /// Tries the lists not read yet again.
+    pub fn load_missing(&mut self, dir: &Path) {
+        for (name, list) in &mut self.lists {
+            if list.is_none()
+                && let Some((_, url)) = CRAWLER_LISTS.iter().find(|(known, _)| known == name)
+            {
+                *list = load_list(dir, name, url);
+            }
+        }
+    }
+}
+
 fn load_list(dir: &Path, name: &str, url: &str) -> Option<Vec<Prefix>> {
     let saved = dir.join(file_name(name));
     match fetch(url).and_then(|body| parse_list(&body).map(|ranges| (body, ranges))) {

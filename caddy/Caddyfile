@@ -24,10 +24,10 @@
 # - MADGRADES_BLOCKED_IPS in .env, separated by spaces, changed by hand
 #   (a change needs Caddy recreated).
 # - The abuse detector's blocks, a day each (stack-tools/src/abusers.rs),
-#   which it writes to /blocklist/auto-blocked.caddy as a matcher that sets
-#   vars.auto_blocked. --watch re-reads imported files too, so a block
-#   applies within seconds; the import is a glob, so Caddy starts without
-#   the file. A request with the check cookie (our own agents and checks;
+#   which it writes to /blocklist/auto-blocked.caddy as matchers that set
+#   vars.auto_blocked, each with its block's end, which Caddy checks
+#   itself. --watch re-reads imported files too, so a block applies within
+#   seconds; the import is a glob, so Caddy starts without the file. A request with the check cookie (our own agents and checks;
 #   its value is never read) passes an automatic block, never a manual
 #   one.
 #

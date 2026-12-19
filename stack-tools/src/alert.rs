@@ -19,6 +19,7 @@ pub const PRUNE_FAILED: &str = "Madgrades deployer: old images not removed";
 pub const RECOVERED: &str = "Madgrades deployer recovered";
 pub const ABUSER_BLOCKED: &str = "Madgrades: abusive client blocked for a day";
 pub const ABUSER_NOT_BLOCKED: &str = "Madgrades: abusive client not blocked";
+pub const ABUSER_PAST_BLOCK: &str = "Madgrades: blocked client still calling";
 pub const ABUSERS_STUCK: &str = "Madgrades abuse detector failing";
 
 /// Sends `message` under `title`, as [`send`] does.

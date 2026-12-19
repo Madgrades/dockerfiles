@@ -320,9 +320,10 @@ hours (`stack-tools/src/abusers.rs`, docs/DECISIONS.md).
 
 - **The rule.** api-v2 logs each of its busiest callers' calls every 10
   minutes (`call rate caller=...`). An IPv4 address that, in each of the
-  latest 3 summaries in a row, had calls refused and made 200 or more
-  calls a minute (over all of its buckets) is blocked. The busiest
-  ordinary visitors reach about 250 a minute without being refused.
+  latest 3 summaries in a row, made 200 or more calls a minute (over all
+  of its buckets) with 2% or more of them refused is blocked. The
+  busiest ordinary visitors reach about 250 a minute without being
+  refused.
 - **Never blocked**, only logged and reported: IPv6 callers, which api-v2
   counts as a /56 that may be many people; UW-Madison's networks (its
   AS59 prefixes, listed with their source in
@@ -330,14 +331,17 @@ hours (`stack-tools/src/abusers.rs`, docs/DECISIONS.md).
   networks; and the crawlers Google, Bing, Apple and DuckDuckGo publish
   lists of (read daily; while one can't be read, nothing is blocked). Our
   own agents and checks send the check cookie, which passes an automatic
-  block (never a block in `MADGRADES_BLOCKED_IPS`).
+  block (never a block in `MADGRADES_BLOCKED_IPS`); a blocked address
+  api-v2 still sees at that rate is reported, since it got past the
+  block.
 - **Applying it.** The detector writes the blocks to
   `auto-blocked.caddy` in the `blocklist` volume, which the Caddyfile
   imports; Caddy's `--watch` re-reads imported files, so a block applies
   within seconds, with nothing restarted. A blocked visitor gets a 403
   saying where the bulk data and the API are.
-- **Expiry.** Each block ends after 24 hours. An address that keeps going
-  after that is blocked again half an hour later.
+- **Expiry.** Each block ends after 24 hours, which Caddy checks itself,
+  so it ends even if the detector has stopped. An address that keeps
+  going after that is blocked again half an hour later.
 - **Seeing them.** Each block, each offender not blocked and why, and each
   block's end go to `docker compose logs abusers`, to `history.log` in the
   volume, and to `MADGRADES_ALERT_URL`. The current ones:
@@ -345,7 +349,8 @@ hours (`stack-tools/src/abusers.rs`, docs/DECISIONS.md).
 - **Lifting one:** `docker compose exec abusers madgrades-stack abusers
   release <address>` (or `--all`). The summaries from before stop
   counting for it. Block one by hand for a day, without recreating
-  Caddy: `... abusers block <address> --reason "..."`. What the detector
+  Caddy: `... abusers block <address> --reason "..."` (UW-Madison's and
+  local addresses are refused). What the detector
   would do now, changing nothing: `... abusers watch --once --dry-run`.
 
 ## Our own traffic

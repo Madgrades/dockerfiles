@@ -81,7 +81,7 @@ class BlockedTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        abusers("release", "--all")
+        compose("--profile", "tools", "down", "-v")
 
     def assert_refused(self, answer: Answer, what: str):
         self.assertEqual(answer.status, 403, what)
@@ -114,6 +114,15 @@ class BlockedTest(unittest.TestCase):
         for host in HOSTS:
             self.assertEqual(get(host, AUTO).status, 200, host)
         self.assertIn("No automatic blocks.", abusers("list"))
+
+    def test_caddy_ends_a_block_on_time_by_itself(self):
+        # Nothing rewrites the file when this block ends: Caddy checks the
+        # end it carries.
+        address = "192.0.2.79"
+        abusers("block", address, "--seconds", "4")
+        wait_for(lambda: get("api.test", address).status == 403, "the block")
+        wait_for(lambda: get("api.test", address).status == 200, "the block's end")
+        self.assertEqual(get("madgrades.test", address).status, 200)
 
     def test_uw_madison_is_never_blocked_automatically(self):
         with self.assertRaises(subprocess.CalledProcessError):

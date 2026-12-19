@@ -173,6 +173,23 @@ impl State {
         })
     }
 
+    /// When the block on `address` started, if it is blocked.
+    pub fn blocked_since(&self, address: Ipv4Addr) -> Option<i64> {
+        self.entries.iter().find_map(|entry| match entry {
+            Entry::Block {
+                address: a, since, ..
+            } if *a == address => Some(*since),
+            _ => None,
+        })
+    }
+
+    /// Whether `network` was reported and the report hasn't ended.
+    pub fn reported(&self, network: &Network) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| matches!(entry, Entry::Report { network: n, .. } if n == network))
+    }
+
     /// When `network`'s summaries count again, after a release.
     pub fn released_at(&self, network: &Network) -> Option<i64> {
         self.entries
@@ -198,20 +215,28 @@ impl State {
 
     /// The Caddyfile piece that marks requests from blocked addresses:
     /// `vars.visitor_ip` is the visitor's address, which caddy/Caddyfile
-    /// sets before importing it. Only addresses Rust parsed go in, so the
-    /// piece always parses, and with none blocked it is only comments.
+    /// sets before importing it. Each block carries its end, which Caddy
+    /// checks itself, so a block ends on time even when the detector has
+    /// stopped. Only addresses Rust parsed go in, so the piece always
+    /// parses, and with none blocked it is only comments.
     pub fn caddy(&self) -> String {
         let mut text = String::from(
             "# Written by madgrades-stack abusers (stack-tools/src/abusers.rs) from state.tsv;\n\
              # changes here are overwritten. caddy/Caddyfile imports it.\n",
         );
-        let blocked = self.blocked();
-        if !blocked.is_empty() {
-            text.push_str("@auto_blocked vars {vars.visitor_ip}");
-            for address in blocked {
-                let _ = write!(text, " {address}");
-            }
-            text.push_str("\nvars @auto_blocked auto_blocked yes\n");
+        let blocks = self.entries.iter().filter_map(|entry| match entry {
+            Entry::Block { address, until, .. } => Some((address, until)),
+            _ => None,
+        });
+        for (index, (address, until)) in blocks.enumerate() {
+            let _ = write!(
+                text,
+                "@auto_blocked_{index} {{\n\
+                 \tvars {{vars.visitor_ip}} {address}\n\
+                 \texpression `int({{time.now.unix}}) < {until}`\n\
+                 }}\n\
+                 vars @auto_blocked_{index} auto_blocked yes\n"
+            );
         }
         text
     }
@@ -394,13 +419,30 @@ mod tests {
     }
 
     #[test]
-    fn the_caddy_piece_lists_each_blocked_address_once() {
+    fn the_caddy_piece_marks_each_blocked_address_until_its_end() {
         let state = State {
             entries: vec![block("192.0.2.9", NOW), block("192.0.2.1", NOW)],
         };
-        let caddy = state.caddy();
-        assert!(caddy.contains("@auto_blocked vars {vars.visitor_ip} 192.0.2.1 192.0.2.9\n"));
-        assert!(caddy.contains("vars @auto_blocked auto_blocked yes\n"));
+        let until = NOW + BLOCK_SECONDS;
+        assert_eq!(
+            state
+                .caddy()
+                .lines()
+                .filter(|line| !line.starts_with('#'))
+                .collect::<Vec<_>>(),
+            [
+                "@auto_blocked_0 {",
+                "\tvars {vars.visitor_ip} 192.0.2.9",
+                &format!("\texpression `int({{time.now.unix}}) < {until}`"),
+                "}",
+                "vars @auto_blocked_0 auto_blocked yes",
+                "@auto_blocked_1 {",
+                "\tvars {vars.visitor_ip} 192.0.2.1",
+                &format!("\texpression `int({{time.now.unix}}) < {until}`"),
+                "}",
+                "vars @auto_blocked_1 auto_blocked yes",
+            ]
+        );
         let empty = State::default().caddy();
         assert!(empty.lines().all(|line| line.starts_with('#')), "{empty}");
     }

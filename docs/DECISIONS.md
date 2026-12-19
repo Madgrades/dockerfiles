@@ -136,11 +136,13 @@ service finds such a client and blocks it at Caddy for a day
   cost is depending on the log line's format: `summary.rs`'s tests pin
   it, and a format change finds no summaries, which blocks nothing and
   logs a warning.
-- The rule (`rule.rs`), refused in each of 3 summaries in a row at 200 or
-  more calls a minute, was replayed over production's five days of
-  summaries: it matches only the client above, 30 minutes in instead of
-  14 hours. Refusals alone would match short bursts; a rate alone would
-  match busy visitors, who reach about 250 a minute unrefused. A UW-Madison
+- The rule (`rule.rs`), 200 or more calls a minute with 2% or more of
+  them refused, in each of 3 summaries in a row, was replayed over
+  production's five days of summaries: it matches only the client above
+  (4% to 60% refused), 30 minutes in instead of 14 hours. Refusals alone
+  would match short bursts; a rate alone would match busy visitors, who
+  reach about 250 a minute unrefused; the share keeps one refusal in a
+  tight bucket (signing in, MCP) from condemning a busy shared address. A UW-Madison
   network made 190 to 440 a minute, refused, for half an hour, which is
   why campus is exempt whatever the rule says.
 - One exact IPv4 address only. api-v2 counts an IPv6 caller as its /56,
@@ -153,7 +155,10 @@ service finds such a client and blocks it at Caddy for a day
   cookie passes an automatic block at Caddy: our own agents and link
   checks can be the busiest callers, and the cookie is all Caddy can see
   of them. Anyone sending it gets past an automatic block, but not past
-  `MADGRADES_BLOCKED_IPS`, which stays the tool for a client that does.
+  `MADGRADES_BLOCKED_IPS`, which stays the tool for a client that does:
+  a blocked address api-v2 still sees at an offender's rate is reported
+  for that. Matching the cookie against the check key instead would leave
+  agents without the key (which production doesn't set) blockable.
 - Applied through a Caddyfile piece in a volume, imported with a glob:
   Caddy's `--watch` re-reads imported files (checked with the pinned Caddy
   2.11), a failed reload keeps the running config, and a glob matching no
@@ -162,6 +167,12 @@ service finds such a client and blocks it at Caddy for a day
   a half-written one. Why not a `forward_auth` check per request: a hop on
   every request, and a failure mode on the API's path. Why not the admin
   API: it is off, and turning it on for this would open more than it needs.
-- Blocks end after 24 hours on their own; the state (`state.tsv`, with a
-  lock for the commands run by hand) lives in the volume, so a restart
-  keeps them.
+- Blocks end after 24 hours on their own, twice over: the detector drops
+  them before it reads the log, and each matcher in the piece carries its
+  end, which Caddy checks per request, so a block can't outlive a stopped
+  detector. The state (`state.tsv`, with a lock for the commands run by
+  hand) lives in the volume, so a restart keeps them. Alerts go out only
+  after the state is saved.
+- A crawler list that can't be read is tried again every minute, and the
+  offenders it holds back aren't remembered, so they are decided again
+  once it reads.
