@@ -343,6 +343,8 @@ class AtTenPercent(unittest.TestCase):
                 break
         classic = [get("/", accept=PAGE, extra={"X-Rollout-Variant": "new"}).variant for _ in range(40)]
         self.assertIn("classic", classic)
+        spoofed = get(COURSE_UUID, cookie=f"mg_vid={classic_bucket_visitor()}", accept=PAGE, extra={"X-Rollout-Reason": "v2_only"})
+        self.assertEqual((spoofed.variant, spoofed.headers["Cache-Control"]), ("classic", "private, max-age=0, must-revalidate"))
 
     def test_the_log_marks_our_checks_and_pages_without_the_cookie_value(self):
         get("/about?log=check", cookie="madgrades_check=not-a-real-key", accept=PAGE)
@@ -412,6 +414,10 @@ class DeciderDown(unittest.TestCase):
         answer = get("/", cookie="mg_variant=new", accept=PAGE)
         self.assertEqual((answer.status, answer.variant), (200, "classic"))
         self.assertEqual(answer.headers["X-Madgrades-Variant"], "classic")
+        # Never shared, even on the paths the Cache Rule covers.
+        for path in EDGE_SHARED:
+            answer = get(path, accept=PAGE)
+            self.assertEqual((answer.variant, answer.headers["Cache-Control"]), ("classic", "private, no-store"), path)
 
 
 if __name__ == "__main__":
