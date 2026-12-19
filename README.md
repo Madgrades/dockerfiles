@@ -77,6 +77,7 @@ The files:
 | `MADGRADES_SITE_NOINDEX` | `true` asks search engines not to index the site. |
 | `MADGRADES_EDGE_PEERS` | The CDN's ranges; every other peer gets 403. `0.0.0.0/0 ::/0` turns the check off. |
 | `MADGRADES_VISITOR_IP_HEADER` | The CDN's header with the visitor's address. |
+| `MADGRADES_BLOCKED_IPS` | Visitor addresses Caddy answers with 403, space separated: clients that keep going after the rate limits turn them away. Empty blocks none. |
 | `MADGRADES_HTTP_PORT` | The port Caddy publishes as the front door. |
 | `MADGRADES_EDGE_NETWORK`, `MADGRADES_EDGE_ALIAS`, `MADGRADES_FRONT_PROXIES` | Behind another reverse proxy: its network, Caddy's name there, and that network's subnet. |
 | `MADGRADES_API_V2_CONFIG` | `public` or `internal`. |

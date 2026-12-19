@@ -37,6 +37,7 @@ MADGRADES_REDIRECT_HOST         optional
 MADGRADES_REDIRECT_TO           optional
 MADGRADES_EDGE_PEERS            required
 MADGRADES_VISITOR_IP_HEADER     optional
+MADGRADES_BLOCKED_IPS           optional
 MADGRADES_HTTP_PORT             optional  # unused behind another proxy
 MADGRADES_EDGE_NETWORK          required  layer:compose.edge-network.yml
 MADGRADES_EDGE_ALIAS            optional

@@ -171,6 +171,13 @@ class AtTenPercent(unittest.TestCase):
         tolerance = 5 * math.sqrt(0.1 * 0.9 / n)
         self.assertLess(abs(share - 0.1), tolerance, f"new share {share}")
 
+    def test_blocked_addresses_get_403_and_others_do_not(self):
+        for address in ["192.0.2.66", "2001:db8::66"]:
+            for path in ["/", "/courses/cs-300", "/_astro/app.js", "/assets/app.js"]:
+                answer = get(path, accept=PAGE, extra={"CF-Connecting-IP": address})
+                self.assertEqual(answer.status, 403, f"{address} {path}")
+        self.assertEqual(get("/", accept=PAGE, extra={"CF-Connecting-IP": "192.0.2.67"}).status, 200)
+
     def test_a_visitor_stays_on_their_variant(self):
         for _ in range(20):
             first = get("/", accept=PAGE)

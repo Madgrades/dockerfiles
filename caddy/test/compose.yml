@@ -23,6 +23,7 @@ services:
       MADGRADES_EDGE_PEERS: 0.0.0.0/0 ::/0
       MADGRADES_FRONT_PROXIES: ""
       MADGRADES_VISITOR_IP_HEADER: CF-Connecting-IP
+      MADGRADES_BLOCKED_IPS: 192.0.2.66 2001:db8::66
       MADGRADES_SITE_NOINDEX: "false"
     volumes:
       - ..:/etc/caddy:ro
