@@ -1,0 +1,29 @@
+# proto-file: https://github.com/Madgrades/api.madgrades.com/blob/main/v2/proto/madgrades/config/v1/config.proto
+# proto-message: madgrades.config.v1.Config
+#
+# Public API at api.madgrades.com running on a dedicated host without local
+# v1 containers (MADGRADES_API_V2_CONFIG=public-remote-v1). Forwards /v1 to
+# the legacy Rails API on dev (v1-api.madgrades.com) and links MCP results to
+# the new madgrades.com pages.
+
+listen_address: "0.0.0.0:8080"
+base_uri: "https://api.madgrades.com"
+api_db_path: "/data/api.sqlite"
+
+backups {
+  dir: "/data/backups"
+  kept: 7
+}
+
+github_app {
+  client_id: "b989e6efaa5d026d1beb"
+}
+
+trusted_proxy: true
+
+v1_uri: "https://v1-api.madgrades.com"
+
+course_data {
+  dir: "/data"
+  update_interval { seconds: 3600 }
+}
