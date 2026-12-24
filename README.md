@@ -99,10 +99,9 @@ The files:
 deployment's deployer pulls `main` every `MADGRADES_DEPLOY_INTERVAL` seconds.
 GitHub needs no access to any host.
 
-- **Deploy:** merge a change to a pin. site-v2 is pinned automatically
-  (below). A new api-v2 goes to `compose.beta.yml` first; promoting it is
-  copying the pin to `compose.production.yml`. Dependabot opens PRs for the
-  other images.
+- **Deploy:** merge a change to a pin. A new api-v2 or site-v2 goes to
+  `compose.beta.yml` first; promoting it is copying the pin to
+  `compose.production.yml`. Dependabot opens PRs for the other images.
 - **Roll back:** revert that change on `main`. The previous image is still
   on the host (see "Old images"), so a revert starts without a download.
 - **Never change a host by hand.** The deployer puts every service back
@@ -120,48 +119,27 @@ This repository is public: describe hosts in neutral terms ("the
 production host") in files, issues and pull requests, and keep addresses,
 host names, providers and locations in `.env` and the private runbooks.
 
-### Continuous deployment of site-v2
+### Watching a new site-v2
 
-1. When madgrades.com's `v2` workflow passes on `main` (check, end-to-end
-   and the Docker image, which it pushes), its `pin` job runs
-   `scripts/pin-site-v2` here with the madgrades-automator app's token: a
-   PR pinning the new image in `compose.beta.yml` and
-   `compose.production.yml`, with auto-merge on. It pins only a commit newer
-   than the pinned one and than every open automatic pin, and closes the
-   older automatic pins and rollbacks it supersedes.
-2. A PR that only moves image pins skips the stack-tools build and the
-   split tests (`Changes` in `.github/workflows/stack.yml`), so its required
-   checks pass in about a minute and it merges itself.
-3. Each deployer pulls it within `MADGRADES_DEPLOY_INTERVAL` and rolls the
-   site.
-4. **The watch.** On the beta and production, after a deploy that changed
-   the site's image, the deployer checks `/readyz` every 30 seconds for 10
-   minutes and, where the split runs, the new variant's 5xx rate in Caddy's
-   split log since the deploy (`stack-tools/src/watch.rs`). Three failed
-   `/readyz` checks in a row, or a 5xx rate over 0.5% (at least 3 errors),
-   fail it. The deployer deploys nothing else meanwhile, so when main pins a
-   newer site image, the watch ends early as a pass after a tick whose
-   checks passed, and the newer image gets its own watch; a failing watch
-   always rolls back first.
-5. **Rollback.** A failed watch puts the site back on the image it
-   replaced at once, through `compose.rollback.yml` (gitignored, which the
-   deployer adds to every Compose command until main pins another site
-   image), and alerts `MADGRADES_ALERT_URL` (`stack-tools/src/rollback.rs`).
-   Run `docker compose` by hand on a host with `COMPOSE_FILE` including it
-   while it exists, or the bad image comes back. A deployer restarted during
-   a watch doesn't resume it. The new variant's 502 to 504 answers are
-   served by classic instead, so the 5xx rate sees the site's own 500s;
-   `/readyz` catches a site that stopped answering.
-6. **Back in git.** `Verify deploy` (`scripts/verify-deploy`) follows each
-   site-v2 pin on `main` to each live site's footer revision. If a site
-   never shows the pinned commit within 20 minutes, or shows another one in
-   three reads in a row after it went live, it opens a PR pinning the
-   previous image there (auto-merge on; none when an open automatic pin
-   already supersedes it) and an issue, so `main` says what runs.
+On the beta and production, after a deploy that changed the site's image, the
+deployer checks `/readyz` every 30 seconds for 10 minutes and, where the split
+runs, the new variant's 5xx rate in Caddy's split log since the deploy
+(`stack-tools/src/watch.rs`). Three failed `/readyz` checks in a row, or a 5xx
+rate over 0.5% (at least 3 errors), fail it. The deployer deploys nothing else
+meanwhile, so when main pins a newer site image, the watch ends early as a
+pass after a tick whose checks passed, and the newer image gets its own watch;
+a failing watch always rolls back first.
 
-From a merge on madgrades.com to live: main's `v2` run (about 10 to 12
-minutes), the pin PR (about 1), then the deployer's next pull (up to
-`MADGRADES_DEPLOY_INTERVAL`) and the rollout (under a minute).
+A failed watch puts the site back on the image it replaced at once, through
+`compose.rollback.yml` (gitignored, which the deployer adds to every Compose
+command until main pins another site image), and alerts `MADGRADES_ALERT_URL`
+(`stack-tools/src/rollback.rs`). Run `docker compose` by hand on a host with
+`COMPOSE_FILE` including it while it exists, or the bad image comes back. A
+deployer restarted during a watch doesn't resume it. The new variant's 502 to
+504 answers are served by classic instead, so the 5xx rate sees the site's own
+500s; `/readyz` catches a site that stopped answering.
+
+Revert the pin on `main` too, so it says what runs.
 
 ### Continuous deployment of course data
 
@@ -185,13 +163,13 @@ images ignore it.
    only a release whose `verify-report.json` says it passed, only one newer
    than the pinned release and than every open automatic pin, and closes
    the older automatic pins it supersedes.
-3. Like an image pin, a PR that only moves data pins skips the stack-tools
-   build and the split tests, so it merges itself in about a minute. The
-   deployer rolls api-v2, and the site with it; the new api-v2 reports
-   healthy only once it has downloaded and opened the pinned release, so
-   the old one serves until then. A download slower than
-   `MADGRADES_ROLLOUT_TIMEOUT` fails the rollout, which is tried again at
-   the next interval, with the old api-v2 still serving.
+3. A PR that only moves image or data pins skips the stack-tools build and the
+   split tests (`Changes` in `.github/workflows/stack.yml`), so it merges
+   itself in about a minute. The deployer rolls api-v2, and the site with it;
+   the new api-v2 reports healthy only once it has downloaded and opened the
+   pinned release, so the old one serves until then. A download slower than
+   `MADGRADES_ROLLOUT_TIMEOUT` fails the rollout, which is tried again at the
+   next interval, with the old api-v2 still serving.
 4. Every hour, course-db's promote workflow looks at the beta's pin. Once it
    has been on `main` for an hour, it runs the verifier's canaries against
    the beta itself, with that release. If they pass, it runs
@@ -251,7 +229,7 @@ project on the host may share them. It keeps every image
 the checkout's files name in any profile (with a rollback override too),
 and, for each of the stack's repositories, the images `compose.yml` and the
 environment's pins file pinned before the current ones, found in their git
-history, so reverting a pin, or the deploy check's re-pin, starts without a
+history, so reverting a pin starts without a
 download. When it can't be sure of those, such as in a shallow clone, it
 removes nothing and logs why. It only runs `docker image rm`, never with
 `--force`, and never touches volumes, containers, networks or the build

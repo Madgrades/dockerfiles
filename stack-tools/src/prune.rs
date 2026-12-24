@@ -13,8 +13,7 @@
 //!   which have no container between runs;
 //! - for each of those repositories, the images the checkout pinned before
 //!   its current ones, in compose.yml or this environment's pins file, so a
-//!   rollback by reverting the pin, or the deploy check's re-pin of the
-//!   previous image (scripts/verify-deploy), starts without a download.
+//!   rollback by reverting the pin starts without a download.
 //!
 //! When the previous pins can't be known for sure, such as in a shallow
 //! clone or when git fails, it removes nothing.

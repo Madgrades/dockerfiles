@@ -483,8 +483,7 @@ fn running_image(compose: &Compose, service: &str) -> anyhow::Result<Option<Stri
 }
 
 /// Puts the site back on `previous` until the checkout moves on, and tells
-/// the owner. Main's next pin replaces it: the automatic re-pin
-/// (.github/workflows/verify-deploy.yml) or a fix.
+/// the owner. Main's next pin replaces it: a revert or a fix.
 fn roll_back_site(
     compose: &Compose,
     settings: &Settings,
