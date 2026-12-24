@@ -90,6 +90,14 @@ changes anything.
   for that: a webhook works with any notifier, and the image had no HTTP
   client for HTTPS.
 
+## site-v2 is pinned by hand again (2026-12-24)
+
+madgrades.com releases its own images now (`deploy/site-release/` there) and
+stopped opening pin PRs here. So the script that opened them and the
+`Verify deploy` workflow that followed them to the live sites are gone. The
+deployer's own watch and rollback stay, and so do the course data pins,
+which course-db still opens.
+
 ## site-v2 deploys continuously, with a watch and rollback on the host (2026-12-12)
 
 A merged madgrades.com change took a median of about 3.7 hours to reach
