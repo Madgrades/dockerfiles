@@ -151,11 +151,9 @@ class On(Same, unittest.TestCase):
     def setUpClass(cls):
         start(tls=True)
 
-    def test_a_name_without_a_certificate_is_refused(self):
-        with self.assertRaises(ssl.SSLError) as refused:
+    def test_a_name_the_certificate_does_not_cover_fails_verification(self):
+        with self.assertRaisesRegex(ssl.SSLCertVerificationError, "not valid for 'other.test'"):
             get("other.test", "/", tls=True)
-        # By Caddy, not by this test's own check of the certificate.
-        self.assertNotIsInstance(refused.exception, ssl.SSLCertVerificationError)
 
 
 class Stranger(unittest.TestCase):

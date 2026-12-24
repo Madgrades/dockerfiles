@@ -1,5 +1,6 @@
 # Imported by Caddyfile only with compose.tls.yml. Its certificate serves
-# every https:// address there; a name it doesn't cover fails the handshake.
+# every https:// address there, so it must cover each: a strict CDN refuses
+# to connect for a name it doesn't.
 # Any other host gets no answer from the stack, as on HTTP.
 https:// {
 	tls /tls/origin.pem /tls/origin.key
