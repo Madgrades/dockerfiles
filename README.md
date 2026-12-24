@@ -34,7 +34,7 @@ docker compose up -d
 
 | Service | Profile | What |
 | --- | --- | --- |
-| `caddy` | always | The front door. Serves the host names in `.env` over HTTP (TLS ends at the CDN in front), refuses peers outside `MADGRADES_EDGE_PEERS` with 403, and passes the visitor's address from `MADGRADES_VISITOR_IP_HEADER` on as `X-Forwarded-For`. Reloads `caddy/Caddyfile` by itself when it changes. |
+| `caddy` | always | The front door. Serves the host names in `.env` over HTTP, and over HTTPS too with `compose.tls.yml`, refuses peers outside `MADGRADES_EDGE_PEERS` with 403, and passes the visitor's address from `MADGRADES_VISITOR_IP_HEADER` on as `X-Forwarded-For`. Reloads `caddy/Caddyfile` by itself when it changes. |
 | `api-v2` | always | The v2 API, with `api-v2/public.textproto` (public API, sign-in, `/v1` forwarded to `api`) or `api-v2/internal.textproto` (only the site calls it). |
 | `deployer` | always | Deploys each new commit of the checkout (below). |
 | `abusers` | always | Blocks clients that ignore api-v2's rate limits for a day ("Abusive clients", below). |
@@ -56,6 +56,8 @@ The files:
   web ports. Caddy publishes no port and joins that proxy's network as
   `MADGRADES_EDGE_ALIAS`; point the proxy at it on port 80 and have it pass
   `X-Forwarded-Proto` through.
+- `compose.tls.yml`: HTTPS from the CDN to Caddy, beside HTTP ("HTTPS from
+  the CDN", below).
 - `caddy/Caddyfile`, `api-v2/*.textproto`: their config, filled from `.env`.
 - `stack-tools/`: the deployer and the route tuner, one small Rust binary
   in the `ghcr.io/madgrades/stack-tools` image.
@@ -80,6 +82,7 @@ The files:
 | `MADGRADES_VISITOR_IP_HEADER` | The CDN's header with the visitor's address. |
 | `MADGRADES_BLOCKED_IPS` | Visitor addresses Caddy answers with 403, space separated: clients that keep going after the rate limits turn them away. Each must match the CDN's header exactly (IPv6 in lowercase, compressed form, as the logs show it; no ranges). Empty blocks none. A change takes effect only when Caddy is recreated: `docker compose up -d caddy`. The abuse detector's blocks (below) need neither. |
 | `MADGRADES_HTTP_PORT` | The port Caddy publishes as the front door. |
+| `MADGRADES_TLS_DIR`, `MADGRADES_HTTPS_PORT` | With `compose.tls.yml`: the folder with `origin.pem` and `origin.key`, and the port Caddy publishes for HTTPS (443). |
 | `MADGRADES_EDGE_NETWORK`, `MADGRADES_EDGE_ALIAS`, `MADGRADES_FRONT_PROXIES` | Behind another reverse proxy: its network, Caddy's name there, and that network's subnet. |
 | `MADGRADES_API_V2_CONFIG` | `public` or `internal`. |
 | `MADGRADES_GITHUB_CLIENT_SECRET`, `MADGRADES_COOKIE_KEY`, `MADGRADES_GITHUB_TOKEN` | api-v2's secrets, with `public` only. |
@@ -92,6 +95,42 @@ The files:
 | `MADGRADES_DEPLOY_INTERVAL`, `MADGRADES_ROLLOUT_TIMEOUT` | How often the deployer pulls (60 s by default, so a merged pin is live within about a minute), and how long a new container gets to turn healthy. |
 | `MADGRADES_ALERT_URL` | Optional: where the deployer POSTs a message when a deploy fails, when `git pull` or a deploy fails three times in a row (and again once it works), when the disk drops under 15% free, and when old images can't be removed after a deploy, such as an ntfy.sh topic. |
 | `*_CPUS`, `*_MEM_LIMIT` | Each service's CPU and memory caps. |
+
+## HTTPS from the CDN
+
+By default the CDN reaches Caddy over plain HTTP. `compose.tls.yml` adds
+HTTPS on port 443 with a certificate the CDN trusts, such as a Cloudflare
+Origin CA one, for the same host names, with the same peer check. Port 80
+keeps answering, so host names can move one at a time.
+
+1. Make the key on the host, outside the checkout; it never leaves the
+   host, only the request (`origin.csr`) does:
+
+   ```sh
+   mkdir -m 700 ~/madgrades-tls && cd ~/madgrades-tls
+   (umask 077 && openssl req -new -newkey rsa:2048 -nodes -keyout origin.key \
+     -out origin.csr -subj /CN=madgrades.com)
+   ```
+
+2. Have the CDN sign `origin.csr` for every host name Caddy serves, and save
+   the certificate as `origin.pem` beside the key. Both must print the same:
+
+   ```sh
+   openssl x509 -in origin.pem -noout -pubkey | sha256sum
+   openssl pkey -in origin.key -pubout | sha256sum
+   ```
+
+3. Let the CDN, and only it, reach port 443 in the host's firewall.
+4. In `.env`, set `MADGRADES_TLS_DIR` to the folder's absolute path and add
+   `:compose.tls.yml` to `COMPOSE_FILE`, then `docker compose up -d caddy`.
+   That recreates Caddy: a second or two without it.
+5. Move one host name at a time to a strict TLS mode at the CDN. To go back,
+   set its mode back; port 80 still answers.
+
+Caddy reads the certificate when it starts, so after replacing the files run
+`docker compose restart caddy`; `--watch` only follows the Caddyfile.
+Behind another reverse proxy (`compose.edge-network.yml`), the certificate
+belongs in that proxy instead. `caddy/test/tls_test.py` tests all this.
 
 ## Deploying
 
