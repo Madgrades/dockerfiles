@@ -67,9 +67,10 @@ def openssl(*args: str) -> None:
 
 def make_certificate() -> None:
     """The steps in README.md, with a throwaway CA in the CDN's place."""
-    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-subj", "/CN=Test CA")
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-subj", "/CN=Test CA", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
     openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", "origin.key", "-out", "origin.csr", "-subj", "/CN=test")
-    Path(TLS_DIR.name, "san").write_text("subjectAltName=" + ",".join(f"DNS:{h}" for h in HOSTS))
+    names = ",".join(f"DNS:{h}" for h in HOSTS)
+    Path(TLS_DIR.name, "san").write_text(f"subjectAltName={names}\nauthorityKeyIdentifier=keyid\n")
     openssl("x509", "-req", "-in", "origin.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-out", "origin.pem", "-extfile", "san")
 
 
@@ -79,6 +80,8 @@ class SniConnection(http.client.HTTPSConnection):
 
     def __init__(self, name: str):
         context = ssl.create_default_context(cafile=f"{TLS_DIR.name}/ca.pem")
+        # Newer Pythons' default; on older ones too, so both check the same.
+        context.verify_flags |= ssl.VERIFY_X509_STRICT
         super().__init__("127.0.0.1", HTTPS_PORT, timeout=10, context=context)
         self.name, self.context = name, context
 
@@ -149,8 +152,10 @@ class On(Same, unittest.TestCase):
         start(tls=True)
 
     def test_a_name_without_a_certificate_is_refused(self):
-        with self.assertRaises(ssl.SSLError):
+        with self.assertRaises(ssl.SSLError) as refused:
             get("other.test", "/", tls=True)
+        # By Caddy, not by this test's own check of the certificate.
+        self.assertNotIsInstance(refused.exception, ssl.SSLCertVerificationError)
 
 
 class Stranger(unittest.TestCase):
