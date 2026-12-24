@@ -66,9 +66,10 @@ jobs:
           export COMPOSE_PROFILES=v1,v1-jobs,site,tune-routes
           for files in compose.yml:compose.production.yml \
             compose.yml:compose.beta.yml \
+            compose.yml:compose.production.yml:compose.tls.yml \
             compose.yml:compose.production.yml:compose.edge-network.yml; do
             echo "== $files"
-            COMPOSE_FILE=$files MADGRADES_EDGE_NETWORK=edge docker compose config --quiet
+            COMPOSE_FILE=$files MADGRADES_EDGE_NETWORK=edge MADGRADES_TLS_DIR=/tls docker compose config --quiet
           done
 
   stack-tools:
@@ -188,3 +189,9 @@ jobs:
         env:
           SPLIT_IMAGE: ghcr.io/madgrades/stack-tools:sha-${{ github.event.pull_request.head.sha || github.sha }}
         run: caddy/test/blocked_test.py
+      # HTTPS beside HTTP with compose.tls.yml, and HTTP alone without it.
+      - name: Test HTTPS from the CDN
+        if: env.SKIP != 'true'
+        env:
+          SPLIT_IMAGE: ghcr.io/madgrades/stack-tools:sha-${{ github.event.pull_request.head.sha || github.sha }}
+        run: caddy/test/tls_test.py

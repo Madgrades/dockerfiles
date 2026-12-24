@@ -22,10 +22,16 @@ and a restart deploys again safely.
 are in `compose.<environment>.yml`, so a merge is the deploy and a revert
 is the rollback, and Dependabot can bump them.
 
-## Caddy serves HTTP only (2026-12)
+## Caddy serves HTTP, and HTTPS from the CDN as a layer (2026-12)
 
-TLS ends at the CDN in front of every deployment, so Caddy publishes one
-HTTP port and needs no certificates. It reloads its Caddyfile with
+Visitors' TLS ends at the CDN in front of every deployment, so Caddy
+publishes one HTTP port and needs no certificates. That leaves the last leg,
+with its cookies and tokens, unencrypted, so `compose.tls.yml` adds HTTPS
+with a certificate the CDN trusts. It is a layer, not a setting, so a host
+without it keeps the same Caddy container, and HTTP stays beside it so each
+host name can move, and go back, at the CDN alone. Caddy gets no certificate
+of its own (`auto_https off`): only the CDN connects, and ACME checks would
+have to pass through it. It reloads its Caddyfile with
 `--watch`, which drops no request, so no deploy step restarts it.
 
 ## The v2 rollout splits madgrades.com at Caddy, with a small decider (2026-12)

@@ -1,7 +1,8 @@
 # The madgrades.com split (../Caddyfile) with stand-ins for both variants,
 # for split_test.py, a site host sent to it, as the beta is, for
 # moved_test.py, and an API host, for blocked_test.py, which also runs the
-# abuse detector's commands (the tools profile). SPLIT_IMAGE is the
+# abuse detector's commands (the tools profile), and, with
+# ../../compose.tls.yml layered over it, HTTPS, for tls_test.py. SPLIT_IMAGE is the
 # stack-tools image under test.
 name: split-test
 
@@ -22,9 +23,9 @@ services:
       MADGRADES_SITE_MOVED_TO: ${SITE_MOVED_TO-https://madgrades.test}
       MADGRADES_SPLIT_HOST: madgrades.test
       MADGRADES_V1_ORIGIN: http://classic:8081
-      MADGRADES_REDIRECT_HOST: redirect.invalid
-      MADGRADES_REDIRECT_TO: https://redirect.invalid
-      MADGRADES_EDGE_PEERS: 0.0.0.0/0 ::/0
+      MADGRADES_REDIRECT_HOST: ${MADGRADES_REDIRECT_HOST:-redirect.invalid}
+      MADGRADES_REDIRECT_TO: ${MADGRADES_REDIRECT_TO:-https://redirect.invalid}
+      MADGRADES_EDGE_PEERS: ${EDGE_PEERS:-0.0.0.0/0 ::/0}
       MADGRADES_FRONT_PROXIES: ""
       MADGRADES_VISITOR_IP_HEADER: CF-Connecting-IP
       MADGRADES_BLOCKED_IPS: 192.0.2.66 2001:db8::66

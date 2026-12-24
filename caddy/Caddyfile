@@ -1,10 +1,14 @@
-# The stack's front door (compose.yml). It serves plain HTTP: TLS ends in
-# front of it, at the CDN. Each {$VARIABLE} comes from .env through
+# The stack's front door (compose.yml). It serves plain HTTP, and with
+# compose.tls.yml HTTPS too, with a certificate the CDN trusts, so the last
+# leg from the CDN is encrypted. Each {$VARIABLE} comes from .env through
 # compose.yml; a host name left empty there never matches a request. Caddy
 # reloads this file by itself when it changes (--watch), without dropping a
 # request.
 {
 	admin off
+	# Never request a certificate or redirect to HTTPS: the CDN does both
+	# for visitors, and the only certificate here is compose.tls.yml's.
+	auto_https off
 	servers {
 		# Behind another reverse proxy (compose.edge-network.yml), the
 		# peer is that proxy, and the CDN's address is the last entry it
@@ -85,8 +89,13 @@
 	}
 }
 
+# Each site block below lists its http:// address, then a
+# {$MADGRADES_..._HTTPS}, which compose.tls.yml sets to
+# ", https://<the same host>", so both answer the same. Without that layer it
+# is empty, and nothing listens for HTTPS.
+
 # api-v2: the public API, sign-in, and /v1, which it forwards to v1.
-http://{$MADGRADES_API_HOST} {
+http://{$MADGRADES_API_HOST}{$MADGRADES_API_HTTPS} {
 	import from_edge api-v2:8080
 }
 
@@ -165,7 +174,7 @@ http://{$MADGRADES_API_HOST} {
 }
 
 # The website.
-http://{$MADGRADES_SITE_HOST} {
+http://{$MADGRADES_SITE_HOST}{$MADGRADES_SITE_HTTPS} {
 	# A non-production site asks search engines not to index it, so it
 	# doesn't compete with madgrades.com.
 	@noindex expression `{env.MADGRADES_SITE_NOINDEX} == "true"`
@@ -184,7 +193,7 @@ http://{$MADGRADES_SITE_HOST} {
 # split service or the site can't answer, the visitor gets classic, so the
 # rollout can never take classic down. docs/DECISIONS.md in madgrades.com,
 # "The v2 rollout splits at Caddy", has the design.
-http://{$MADGRADES_SPLIT_HOST} {
+http://{$MADGRADES_SPLIT_HOST}{$MADGRADES_SPLIT_HTTPS} {
 	encode zstd gzip
 
 	# One JSON line per request, with the variant and the upstream's time,
@@ -342,7 +351,7 @@ http://{$MADGRADES_SPLIT_HOST} {
 
 # A host name that redirects to another origin, keeping the path and query,
 # such as www to the apex domain.
-http://{$MADGRADES_REDIRECT_HOST} {
+http://{$MADGRADES_REDIRECT_HOST}{$MADGRADES_REDIRECT_HTTPS} {
 	redir {$MADGRADES_REDIRECT_TO}{uri} permanent
 }
 
@@ -350,3 +359,8 @@ http://{$MADGRADES_REDIRECT_HOST} {
 http:// {
 	respond 421
 }
+
+# The certificate for the https:// addresses, only with compose.tls.yml
+# (https.caddy): Caddy refuses a tls line in a block with an http:// address
+# too. A glob, since one that matches no file is no error.
+import {$MADGRADES_TLS:no-tls}*.caddy

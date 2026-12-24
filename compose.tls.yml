@@ -1,0 +1,28 @@
+# HTTPS from the CDN to Caddy: layered over compose.yml (COMPOSE_FILE in
+# .env), Caddy also answers on port 443, with the certificate and key in
+# MADGRADES_TLS_DIR, for the same host names, peer check and answers as on
+# port 80. Port 80 stays, so the CDN can move one host name at a time and
+# back (README.md, "HTTPS from the CDN").
+#
+# Not with compose.edge-network.yml: there the proxy in front has port 443,
+# so the certificate belongs in that proxy.
+services:
+  caddy:
+    ports:
+      - "${MADGRADES_HTTPS_PORT:-443}:443"
+    environment:
+      # Imports caddy/https.caddy, which has the certificate.
+      MADGRADES_TLS: https
+      # The second address of each site block in caddy/Caddyfile.
+      MADGRADES_API_HTTPS: ", https://${MADGRADES_API_HOST:-api.invalid}"
+      MADGRADES_SITE_HTTPS: ", https://${MADGRADES_SITE_HOST:-site.invalid}"
+      MADGRADES_SPLIT_HTTPS: ", https://${MADGRADES_SPLIT_HOST:-split.invalid}"
+      MADGRADES_REDIRECT_HTTPS: ", https://${MADGRADES_REDIRECT_HOST:-redirect.invalid}"
+    volumes:
+      - type: bind
+        source: ${MADGRADES_TLS_DIR:?the folder with origin.pem and origin.key}
+        target: /tls
+        read_only: true
+        bind:
+          # A wrong path fails, rather than mounting a new empty folder.
+          create_host_path: false

@@ -39,6 +39,8 @@ MADGRADES_EDGE_PEERS            required
 MADGRADES_VISITOR_IP_HEADER     optional
 MADGRADES_BLOCKED_IPS           optional
 MADGRADES_HTTP_PORT             optional  # unused behind another proxy
+MADGRADES_HTTPS_PORT            optional
+MADGRADES_TLS_DIR               required  layer:compose.tls.yml
 MADGRADES_EDGE_NETWORK          required  layer:compose.edge-network.yml
 MADGRADES_EDGE_ALIAS            optional
 MADGRADES_FRONT_PROXIES         required  layer:compose.edge-network.yml
